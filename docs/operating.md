@@ -66,7 +66,7 @@ Start with `harness log NAME`, then `.harness/daemon.log`.
 | Result | Meaning |
 |---|---|
 | `done`, `held` | it ran; `held` means the model chose to do nothing |
-| `missed` | the harness was not running in time, so it did not trade late |
+| `missed` | the harness was not running in time, so it did not trade late; or no model is fitted yet |
 | `failed` | the model raised an error, or its data never came |
 | `rejected` | the weights broke a limit |
 | `interrupted` | the process died mid-decision; check the broker for orders already sent |

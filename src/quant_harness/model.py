@@ -59,6 +59,9 @@ class Model:
         """Train on the data so far. The (picklable) result is saved and becomes ctx.fitted."""
         raise NotImplementedError
 
+    def ready(self, ctx: Context) -> None:
+        """Raise StaleData if an input of your own has not arrived. The decision then waits."""
+
     def decide(self, ctx: Context) -> Targets:
         """Target weights by symbol, as fractions of equity. Symbols left out go to zero.
 

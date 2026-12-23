@@ -36,7 +36,11 @@ use = "models.tables:earnings"    # a function returning a DataFrame; or path = 
 Index it by the moment each row became **known**, with a timezone. That is what keeps the future
 out of a backtest.
 
-## A model that is hard to pickle
+## A trainer
 
-`fit` can return anything picklable. For large networks, save the weights to a file and return its
-path.
+Anything with `fit(ctx)`, named in `[refit]`: see [refitting.md](refitting.md).
+
+## An input of your own that may be late
+
+A model that reads something the harness does not manage can override `ready(ctx)` and raise
+`quant_harness.data.StaleData` while it is missing. The decision then waits, up to `grace`.

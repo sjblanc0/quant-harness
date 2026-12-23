@@ -224,6 +224,53 @@ def log(
 
 
 @app.command()
+def models(name: str, workspace: Root = HERE) -> None:
+    """List the fitted models a deployment keeps, and which one is in charge."""
+    ws = Workspace(workspace)
+    d, store = ws.deployment(name), ws.store()
+    active = store.get(d.key, "active")
+    table = Table()
+    for column in ("Version", "Fitted", "Size", ""):
+        table.add_column(column)
+    for version, size in store.fits(d.key):
+        mark = "[green]in charge[/]" if version == active else ""
+        table.add_row(version, _when(version, d.cal.tz), f"{size / 1e6:.1f} MB", mark)
+    out.print(table)
+
+
+@app.command()
+def rollback(
+    name: str,
+    to: Annotated[str | None, typer.Option(help="A version; the one before by default.")] = None,
+    workspace: Root = HERE,
+) -> None:
+    """Put an older fitted model back in charge, until the next refit."""
+    ws = Workspace(workspace)
+    store, key = ws.store(), ws.deployment(name).key
+    versions = [version for version, _ in store.fits(key)]
+    if to is None:
+        older = [v for v in versions if v < (store.get(key, "active") or "")]
+        if not older:
+            raise ConfigError(f"{name} has no older model to go back to")
+        to = older[0]
+    if to not in versions:
+        raise ConfigError(f"{name} does not keep {to}; see `harness models {name}`")
+    store.set(key, "active", to)
+    out.print(f"{name} uses the model from {to} from its next decision until its next refit.")
+
+
+@app.command()
+def refit(name: str, workspace: Root = HERE) -> None:
+    """Ask for a new model now, outside the schedule."""
+    ws = Workspace(workspace)
+    d = ws.deployment(name)
+    if d.build_model().refit is None:
+        raise ConfigError(f"{name} has nothing to fit")
+    ws.store().set(d.key, "refit", True)
+    out.print(f"{name} refits within a minute if the daemon is running, or when it next starts.")
+
+
+@app.command()
 def halt(name: str, reason: str = "halted by hand", workspace: Root = HERE) -> None:
     """Stop a deployment from trading and cancel its open orders. Positions stay open."""
     ws = Workspace(workspace)

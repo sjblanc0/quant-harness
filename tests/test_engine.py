@@ -187,7 +187,7 @@ def test_a_late_decision_is_missed_but_a_late_fit_still_runs():
     e.run_due(Clock("2024-06-14 21:30Z"))
     by_status = {(r["kind"], r["status"]) for r in store.rows("events", "t@paper")}
     assert by_status == {("fit", "done"), ("fit", "skipped"), ("decide", "missed")}
-    assert store.last_fit_time("t@paper").startswith("2024-06-14")
+    assert store.get("t@paper", "active").startswith("2024-06-14")
 
 
 def test_a_decision_waits_for_its_bar():
