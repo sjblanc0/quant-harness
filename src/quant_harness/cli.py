@@ -19,6 +19,7 @@ from rich.table import Table
 from . import daemon
 from .backtest import backtest as run_backtest
 from .broker import Costs
+from .bundle import Bundle
 from .config import ConfigError, Deployment, Workspace, _make
 from .report import breakdown, metrics
 from .templates import FILES
@@ -244,7 +245,7 @@ def rollback(
     to: Annotated[str | None, typer.Option(help="A version; the one before by default.")] = None,
     workspace: Root = HERE,
 ) -> None:
-    """Put an older fitted model back in charge, until the next refit."""
+    """Put an older fitted model back in charge, until a refit brings a new one."""
     ws = Workspace(workspace)
     store, key = ws.store(), ws.deployment(name).key
     versions = [version for version, _ in store.fits(key)]
@@ -256,7 +257,16 @@ def rollback(
     if to not in versions:
         raise ConfigError(f"{name} does not keep {to}; see `harness models {name}`")
     store.set(key, "active", to)
-    out.print(f"{name} uses the model from {to} from its next decision until its next refit.")
+    out.print(
+        f"{name} uses the model from {to} from its next decision, until a refit brings a new one."
+    )
+
+
+@app.command()
+def bundle(path: Path) -> None:
+    """Show what a bundle file holds."""
+    about = Bundle.read(path).manifest()
+    out.print_json(data=about)
 
 
 @app.command()

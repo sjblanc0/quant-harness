@@ -15,6 +15,7 @@ from typing import Any
 import pandas as pd
 
 from .broker import Broker, Costs, SimBroker
+from .bundle import Bundle, Bundles, newest
 from .data import Market, Parquet, Synthetic
 from .engine import Engine, Limits
 from .model import Model
@@ -42,7 +43,7 @@ def load_object(path: str) -> Any:
 @dataclass
 class Deployment:
     name: str
-    model: str
+    model: str  # "module:Class", or a folder of bundles exported by another project
     symbols: list[str]  # in the file: a list, or the path of a text file
     mode: str = "paper"
     calendar: str = "XNYS"
@@ -66,10 +67,12 @@ class Deployment:
         known = {f.name for f in fields(cls)} - {"root"}
         if unknown := sorted(set(raw) - known):
             raise ConfigError(f"{path}: unknown settings {unknown}")
-        if missing := sorted({"model", "symbols"} - set(raw)):
-            raise ConfigError(f"{path}: missing {missing}")
         folder = path.resolve().parent
         root = folder.parent if folder.name == "deployments" else folder
+        if "symbols" not in raw and _is_folder(raw.get("model", ":")):
+            raw["symbols"] = _newest(root / Path(raw["model"]).expanduser()).universe
+        if missing := sorted({"model", "symbols"} - set(raw)):
+            raise ConfigError(f"{path}: missing {missing}")
         if isinstance(raw["symbols"], str):
             raw["symbols"] = _read_symbols(root / Path(raw["symbols"]).expanduser())
         self = cls(**{"name": path.stem, **raw}, root=root)
@@ -93,13 +96,19 @@ class Deployment:
     def build_model(self) -> Model:
         if str(self.root) not in sys.path:
             sys.path.insert(0, str(self.root))
-        model = _make(load_object(self.model), self._paths(self.params), "params")
-        if not isinstance(model, Model):
-            raise ConfigError(f"{self.model} is not a quant_harness.Model")
         options = self._paths(self.refit)
         options.pop("keep", None)
-        if use := options.pop("use", None):
-            trainer = _make(load_object(use), options, "refit")
+        name, use = self.model, options.pop("use", None)
+        if _is_folder(self.model):
+            if use:
+                raise ConfigError("[refit] use: a model exported elsewhere is trained elsewhere")
+            folder = self.root / Path(self.model).expanduser()
+            name, use = _newest(folder).model, partial(Bundles, folder)
+        model = _make(load_object(name), self._paths(self.params), "params")
+        if not isinstance(model, Model):
+            raise ConfigError(f"{name} is not a quant_harness.Model")
+        if use:
+            trainer = _make(load_object(use) if isinstance(use, str) else use, options, "refit")
             model.fit = trainer.fit
             model.refit = getattr(trainer, "when", None) or model.refit
             if model.refit is None:
@@ -176,6 +185,17 @@ def _read_symbols(path: Path) -> list[str]:
         return path.read_text().split()
     except (OSError, ValueError) as problem:
         raise ConfigError(f"cannot read symbols from {path}: {problem}") from problem
+
+
+def _is_folder(model: str) -> bool:
+    return ":" not in model
+
+
+def _newest(folder: Path) -> Bundle:
+    try:
+        return newest(folder)
+    except (OSError, ValueError) as problem:
+        raise ConfigError(str(problem)) from problem
 
 
 def _make(build: Callable, options: dict, table: str) -> Any:
