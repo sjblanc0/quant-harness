@@ -31,7 +31,7 @@ harness new my-desk && cd my-desk
 
 harness backtest example    # history, by year, and again at twice the costs
 harness up -d               # start the daemon: paper trading, on made-up prices
-harness status
+harness status              # "minute" trades within a minute; "example" after the close
 harness log example         # what it did, and why
 harness ui                  # http://127.0.0.1:8788
 harness down
@@ -43,9 +43,16 @@ private folder. Nothing in it belongs in this repository.
 ```
 my-desk/
   models/example.py          your code
-  deployments/example.toml   what to run, on which symbols, with which limits
+  deployments/*.toml         what to run, on which symbols, with which limits
   .harness/                  records (SQLite), log and lock
 ```
+
+## How-tos
+
+- [Try the command line and the web page](docs/try-it.md)
+- [Write, test and deploy a model](docs/your-first-model.md)
+- [Run it for real: paper account, live, servers, trouble](docs/operating.md)
+- [Add a data source, broker or dataset](docs/extending.md)
 
 ## Schedules
 
