@@ -77,7 +77,6 @@ model.
 | You have | Do this |
 |---|---|
 | A function from prices to weights | call it from `decide` with `ctx.history(...)` |
-| A project that already computes daily weights | export a [signal file](signals.md); no code moves |
 | A trained file on disk | load it in the constructor; leave out `refit` |
 | Code in another package | install it beside the harness (`uv tool install --with ../my-package ...`), or import it from the workspace |
 | Extra inputs (fundamentals, signals) | a `[tables.NAME]` section and `ctx.table("NAME")` |

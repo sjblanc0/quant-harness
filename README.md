@@ -52,7 +52,6 @@ my-desk/
 - [Try the command line and the web page](docs/try-it.md)
 - [Write, test and deploy a model](docs/your-first-model.md)
 - [Refit models: trainers, versions, rolling back](docs/refitting.md)
-- [Trade a model that lives somewhere else, without its code](docs/signals.md)
 - [Run it for real: paper account, live, servers, trouble](docs/operating.md)
 - [Add a data source, broker or dataset](docs/extending.md)
 
