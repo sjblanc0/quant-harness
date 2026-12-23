@@ -49,17 +49,19 @@ class Client:
             url += "?" + urllib.parse.urlencode(query)
         data = json.dumps(body).encode() if body else None
         # Repeating an order is safe: its client_order_id is only ever accepted once.
-        for wait in (1, 3, None):
+        # A large book passes the limit on requests per minute, so that wait has to be long.
+        for wait in (1, 3, 15, 30, 30, None):
             request = urllib.request.Request(url, data, self.headers, method=method)
             try:
                 with urllib.request.urlopen(request, timeout=30) as response:
                     return json.loads(response.read() or "null")
             except urllib.error.HTTPError as problem:
-                if wait is None or (problem.code != 429 and problem.code < 500):
+                busy = problem.code == 429 or (problem.code >= 500 and wait in (1, 3))
+                if wait is None or not busy:
                     message = problem.read().decode(errors="replace")[:300]
                     raise AlpacaError(problem.code, message) from problem
             except (urllib.error.URLError, TimeoutError):
-                if wait is None:
+                if wait not in (1, 3):
                     raise
             time.sleep(wait)
 
@@ -81,6 +83,17 @@ class AlpacaData:
         self.call = Client(url, live)
 
     def fetch(self, symbols: list[str], start: pd.Timestamp, end: pd.Timestamp) -> pd.DataFrame:
+        # Thousands of symbols do not fit in one address.
+        groups = [symbols[i : i + 200] for i in range(0, len(symbols), 200)]
+        rows = [row for group in groups for row in self._rows(group, start, end)]
+        frame = pd.DataFrame(rows, columns=["time", "symbol", *FIELDS])
+        frame = frame.assign(time=pd.to_datetime(frame["time"], utc=True))
+        if self.freq == "1D":
+            return frame
+        settled = pd.Timestamp.now("UTC") - self.settle - pd.Timedelta(self.freq)
+        return frame[frame["time"] <= settled]
+
+    def _rows(self, symbols: list[str], start: pd.Timestamp, end: pd.Timestamp) -> list[tuple]:
         rows, page = [], None
         while True:
             answer = self.call(
@@ -93,13 +106,7 @@ class AlpacaData:
                 rows += [(b["t"], symbol, b["o"], b["h"], b["l"], b["c"], b["v"]) for b in bars]
             page = answer.get("next_page_token")
             if not page:
-                break
-        frame = pd.DataFrame(rows, columns=["time", "symbol", *FIELDS])
-        frame = frame.assign(time=pd.to_datetime(frame["time"], utc=True))
-        if self.freq == "1D":
-            return frame
-        settled = pd.Timestamp.now("UTC") - self.settle - pd.Timedelta(self.freq)
-        return frame[frame["time"] <= settled]
+                return rows
 
 
 class AlpacaBroker:

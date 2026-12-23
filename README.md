@@ -51,6 +51,8 @@ my-desk/
 
 - [Try the command line and the web page](docs/try-it.md)
 - [Write, test and deploy a model](docs/your-first-model.md)
+- [Refit models: trainers, versions, rolling back](docs/refitting.md)
+- [Trade a model that lives somewhere else, without its code](docs/signals.md)
 - [Run it for real: paper account, live, servers, trouble](docs/operating.md)
 - [Add a data source, broker or dataset](docs/extending.md)
 
@@ -101,6 +103,9 @@ use = "alpaca"            # or "sim" (the default), "package.module:YourBroker"
 max_gross = 1.0           # total exposure; a decision above it is rejected
 max_weight = 0.3          # per symbol
 max_drawdown = 0.15       # halt when equity falls this far from its peak
+
+[refit]                   # only for models that learn
+keep = 5                  # fitted models to hold on to
 
 [tables.sentiment]        # ctx.table("sentiment")
 path = "data/sentiment.parquet"

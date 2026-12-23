@@ -32,7 +32,6 @@ CREATE TABLE IF NOT EXISTS state (
     deployment TEXT, key TEXT, value TEXT, PRIMARY KEY (deployment, key)
 );
 """
-KEEP_FITS = 10
 
 
 def stamp(time: pd.Timestamp) -> str:
@@ -110,25 +109,32 @@ class Store:
         )
         return [dict(r) for r in found]
 
-    # fits -------------------------------------------------------------------------------
-    def save_fit(self, name: str, at: pd.Timestamp, fitted: Any) -> None:
-        self.db.execute(
-            "INSERT OR REPLACE INTO fits VALUES (?,?,?)", (name, stamp(at), pickle.dumps(fitted))
-        )
-        self.db.execute(
-            "DELETE FROM fits WHERE deployment=? AND at NOT IN"
-            " (SELECT at FROM fits WHERE deployment=? ORDER BY at DESC LIMIT ?)",
-            (name, name, KEEP_FITS),
-        )
+    # fitted models ------------------------------------------------------------------------
+    def save_fit(self, name: str, at: pd.Timestamp, fitted: Any, keep: int = 5) -> None:
+        """Put a new model in charge, and drop the oldest ones beyond ``keep``."""
+        blob = pickle.dumps(fitted)
+        self.db.execute("BEGIN IMMEDIATE")
+        with self.db:
+            self.db.execute("INSERT OR REPLACE INTO fits VALUES (?,?,?)", (name, stamp(at), blob))
+            self.set(name, "active", stamp(at))
+            self.db.execute(
+                "DELETE FROM fits WHERE deployment=? AND at NOT IN"
+                " (SELECT at FROM fits WHERE deployment=? ORDER BY at DESC LIMIT ?) AND at<>?",
+                (name, name, max(keep, 1), stamp(at)),
+            )
 
-    def last_fit(self, name: str) -> tuple[pd.Timestamp, Any] | None:
+    def fits(self, name: str) -> list[tuple[str, int]]:
+        """(version, bytes) of every model kept, newest first. A version is when it was fitted."""
+        rows = self.db.execute(
+            "SELECT at, length(fitted) FROM fits WHERE deployment=? ORDER BY at DESC", (name,)
+        )
+        return [tuple(r) for r in rows]
+
+    def load_fit(self, name: str, version: str) -> Any:
         row = self.db.execute(
-            "SELECT at, fitted FROM fits WHERE deployment=? ORDER BY at DESC LIMIT 1", (name,)
+            "SELECT fitted FROM fits WHERE deployment=? AND at=?", (name, version)
         ).fetchone()
-        return row and (pd.Timestamp(row["at"]), pickle.loads(row["fitted"]))
-
-    def last_fit_time(self, name: str) -> str | None:
-        return self.db.execute("SELECT max(at) FROM fits WHERE deployment=?", (name,)).fetchone()[0]
+        return pickle.loads(row[0])
 
     # state ------------------------------------------------------------------------------
     def get(self, name: str, key: str, default: Any = None) -> Any:

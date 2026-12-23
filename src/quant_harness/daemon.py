@@ -101,6 +101,7 @@ def tick(ws: Workspace, deployments: list[Deployment], allow_live: bool = False)
     with only_one(ws):
         for engine in start_engines(deployments, ws.store()).values():
             engine.run_due(utcnow)
+            engine.wait()
 
 
 def run(ws: Workspace, deployments: list[Deployment], allow_live: bool = False) -> None:

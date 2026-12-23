@@ -19,6 +19,7 @@ from .data import Market, Parquet, Synthetic
 from .engine import Engine, Limits
 from .model import Model
 from .schedule import Calendar, calendar
+from .signals import SignalFile
 from .store import Store
 
 MODES = ("paper", "live")
@@ -43,7 +44,7 @@ def load_object(path: str) -> Any:
 class Deployment:
     name: str
     model: str
-    symbols: list[str]
+    symbols: list[str]  # in the file: a list, or the path of a signal or a text file
     mode: str = "paper"
     calendar: str = "XNYS"
     cash: float = 100_000.0  # starting cash of the simulated broker
@@ -54,6 +55,7 @@ class Deployment:
     costs: dict = field(default_factory=dict)
     limits: dict = field(default_factory=dict)
     tables: dict = field(default_factory=dict)
+    refit: dict = field(default_factory=dict)  # keep, and optionally use: a trainer
     root: Path = Path(".")
 
     @classmethod
@@ -69,6 +71,8 @@ class Deployment:
             raise ConfigError(f"{path}: missing {missing}")
         folder = path.resolve().parent
         root = folder.parent if folder.name == "deployments" else folder
+        if isinstance(raw["symbols"], str):
+            raw["symbols"] = _read_symbols(root / Path(raw["symbols"]).expanduser())
         self = cls(**{"name": path.stem, **raw}, root=root)
         if not re.fullmatch(r"[A-Za-z0-9_-]{1,60}", self.name):
             raise ConfigError(f"{path}: name may only use letters, digits, '-' and '_'")
@@ -90,9 +94,19 @@ class Deployment:
     def build_model(self) -> Model:
         if str(self.root) not in sys.path:
             sys.path.insert(0, str(self.root))
-        model = _make(load_object(self.model), self.params, "params")
+        model = _make(load_object(self.model), self._paths(self.params), "params")
         if not isinstance(model, Model):
             raise ConfigError(f"{self.model} is not a quant_harness.Model")
+        options = self._paths(self.refit)
+        options.pop("keep", None)
+        if use := options.pop("use", None):
+            trainer = _make(load_object(use), options, "refit")
+            model.fit = trainer.fit
+            model.refit = getattr(trainer, "when", None) or model.refit
+            if model.refit is None:
+                raise ConfigError(f"{use} needs a `when`: the model has no refit schedule")
+        elif options:
+            raise ConfigError(f"[refit] {sorted(options)} need a trainer: use = 'module:Name'")
         return model
 
     def build_market(self, window: str) -> Market:
@@ -138,7 +152,10 @@ class Deployment:
         """A production engine, resumed from whatever the store remembers."""
         model = self.build_model()
         market, broker = self.build_market(model.window), self.build_broker(now)
-        engine = Engine(self.key, model, market, broker, store, self.build_limits(), self.grace)
+        engine = Engine(
+            self.key, model, market, broker, store, self.build_limits(), self.grace,
+            keep=self.refit.get("keep", 5),
+        )  # fmt: skip
         if store.get(self.key, "cursor") is None and isinstance(broker, SimBroker):
             store.add_equity(self.key, [(now, self.cash)])
         engine.resume(now)
@@ -153,6 +170,15 @@ class Deployment:
         if "path" in options:
             options["path"] = str(self.root / Path(options["path"]).expanduser())
         return options
+
+
+def _read_symbols(path: Path) -> list[str]:
+    try:
+        if path.suffix == ".parquet":
+            return SignalFile.read(path).universe
+        return path.read_text().split()
+    except (OSError, ValueError) as problem:
+        raise ConfigError(f"cannot read symbols from {path}: {problem}") from problem
 
 
 def _make(build: Callable, options: dict, table: str) -> Any:

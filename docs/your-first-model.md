@@ -69,14 +69,15 @@ def decide(self, ctx):
     return ctx.fitted.predict(...)
 ```
 
-A new deployment fits once when it starts. If a fit and a decision fall at the same moment, the fit
-goes first. Backtests refit on the same schedule.
+See [refitting.md](refitting.md) for separate trainers, slow training, and going back to an older
+model.
 
 ## Bringing an existing model
 
 | You have | Do this |
 |---|---|
 | A function from prices to weights | call it from `decide` with `ctx.history(...)` |
+| A project that already computes daily weights | export a [signal file](signals.md); no code moves |
 | A trained file on disk | load it in the constructor; leave out `refit` |
 | Code in another package | install it beside the harness (`uv tool install --with ../my-package ...`), or import it from the workspace |
 | Extra inputs (fundamentals, signals) | a `[tables.NAME]` section and `ctx.table("NAME")` |

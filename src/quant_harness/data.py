@@ -107,12 +107,15 @@ class Market:
 
     def load(self, start: pd.Timestamp, end: pd.Timestamp) -> None:
         """Fetch everything decisions in [start, end] can look back on."""
-        self.tables = {name: _check_table(name, read()) for name, read in self._loaders.items()}
+        self.load_tables()
         rows = self.source.fetch(self.symbols, start - self.window, end)
         bars = Bars.build(rows, self.symbols, self.source.freq, self.cal)
         self.bars = bars.between(pd.Timestamp.min.tz_localize("UTC"), end)
         if self.bars.end.empty:
             raise StaleData(f"no bars for {self.symbols} up to {end}")
+
+    def load_tables(self) -> None:
+        self.tables = {name: _check_table(name, read()) for name, read in self._loaders.items()}
 
     def view(self, now: pd.Timestamp) -> Bars:
         """Completed bars inside the window: the same in a backtest as in production."""
