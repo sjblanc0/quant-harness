@@ -1,0 +1,2 @@
+model = "models.equal_weight:EqualWeight"
+symbols = ["AAA", "BBB", "CCC", "DDD"]

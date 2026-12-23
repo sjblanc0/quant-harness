@@ -1,0 +1,173 @@
+"""The Alpaca adapter against a small stand-in for its API."""
+
+import json
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlsplit
+
+import pandas as pd
+import pytest
+
+from quant_harness import Calendar, Market, Order, OrderRejected
+from quant_harness.alpaca import AlpacaBroker, AlpacaData, AlpacaError
+
+NOW = pd.Timestamp("2024-06-03 20:05Z")
+
+
+class FakeAlpaca:
+    def __init__(self):
+        self.orders, self.fills, self.positions, self.requests = {}, [], {}, []
+        self.fail_next = 0
+        fake = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def handle_any(self):
+                url = urlsplit(self.path)
+                query = {k: v[0] for k, v in parse_qs(url.query).items()}
+                body = json.loads(
+                    self.rfile.read(int(self.headers.get("Content-Length") or 0)) or "{}"
+                )
+                fake.requests.append((self.command, url.path, query, dict(self.headers)))
+                if fake.fail_next:
+                    fake.fail_next -= 1
+                    status, answer = 503, {"message": "busy"}
+                else:
+                    status, answer = fake.answer(self.command, url.path, query, body)
+                data = json.dumps(answer).encode()
+                self.send_response(status)
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            do_GET = do_POST = do_DELETE = handle_any  # noqa: N815
+
+            def log_message(self, *args):
+                pass
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def answer(self, method, path, query, body):
+        if path == "/v2/account":
+            return 200, {"account_number": "PA1", "cash": "1000", "equity": "2500.5"}
+        if path == "/v2/positions":
+            return 200, [{"symbol": s, "qty": str(q)} for s, q in self.positions.items()]
+        if path == "/v2/account/activities/FILL":
+            fills = list(self.fills)
+            if query["direction"] == "desc":
+                return 200, fills[::-1][: int(query["page_size"])]
+            ids = [f["id"] for f in fills]
+            after = ids.index(query["page_token"]) + 1 if "page_token" in query else 0
+            return 200, fills[after : after + int(query["page_size"])]
+        if path == "/v2/orders" and method == "DELETE":
+            return 207, []
+        if path == "/v2/orders":
+            if body["symbol"] == "POOR":
+                return 403, {"message": "insufficient buying power"}
+            if body["client_order_id"] in self.orders:
+                return 422, {"message": "client_order_id must be unique"}
+            self.orders[body["client_order_id"]] = body
+            return 200, {}
+        if path == "/v2/stocks/bars":
+            page = int(query.get("page_token", 0))
+            symbol = query["symbols"].split(",")[page]
+            bar = {"o": 1, "h": 2, "l": 0.5, "c": 1.5, "v": 9}
+            times = ["2024-06-03T12:00:00Z", "2024-06-03T13:30:00Z", "2024-06-03T19:55:00Z"]
+            more = str(page + 1) if page + 1 < len(query["symbols"].split(",")) else None
+            return 200, {
+                "bars": {symbol: [{"t": t, **bar} for t in times]},
+                "next_page_token": more,
+            }
+        return 404, {"message": path}
+
+    def fill(self, side, qty, symbol="SPY"):
+        self.fills.append(
+            {
+                "id": f"f{len(self.fills)}", "side": side, "qty": str(qty), "price": "10",
+                "symbol": symbol, "transaction_time": "2024-06-03T13:30:00Z",
+            }
+        )  # fmt: skip
+
+
+@pytest.fixture
+def fake(monkeypatch):
+    for name in ("PAPER_KEY", "PAPER_SECRET", "LIVE_KEY", "LIVE_SECRET"):
+        monkeypatch.setenv(f"ALPACA_{name}", name.lower())
+    monkeypatch.setattr("time.sleep", lambda s: None)
+    api = FakeAlpaca()
+    yield api
+    api.server.shutdown()
+    api.server.server_close()
+
+
+def order(qty, symbol="SPY", id="d-1-SPY"):
+    return Order(id, NOW, symbol, qty, 10.0)
+
+
+def test_orders_are_market_day_orders_and_never_doubled(fake):
+    broker = AlpacaBroker(url=fake.url)
+    broker.submit(order(-3.5))
+    broker.submit(order(-3.5))
+    assert fake.orders == {
+        "d-1-SPY": {
+            "symbol": "SPY", "qty": "3.5", "side": "sell", "type": "market",
+            "time_in_force": "day", "client_order_id": "d-1-SPY",
+        }
+    }  # fmt: skip
+    with pytest.raises(OrderRejected, match="buying power"):
+        broker.submit(order(1, "POOR", "d-1-POOR"))
+
+
+def test_only_fills_after_the_start_count_and_each_counts_once(fake):
+    fake.fill("buy", 99)
+    broker = AlpacaBroker(url=fake.url)
+    assert broker.sync(None, NOW).fills == []
+    for _ in range(150):  # more than one page
+        fake.fill("sell_short", 2)
+    activity = broker.sync(None, NOW)
+    assert len(activity.fills) == 150 and activity.fills[0].qty == -2
+    again = AlpacaBroker(url=fake.url)
+    again.restore(broker.save())
+    assert again.sync(None, NOW).fills == []
+
+
+def test_equity_is_reported_when_it_changes_or_hourly(fake):
+    broker = AlpacaBroker(url=fake.url)
+    counts = [
+        len(broker.sync(None, NOW + pd.Timedelta(minutes=m)).equity) for m in (0, 1, 2, 61, 62)
+    ]
+    assert counts == [1, 0, 0, 1, 0]
+
+
+def test_paper_and_live_use_their_own_keys(fake):
+    for live, key in ((False, "paper_key"), (True, "live_key")):
+        AlpacaBroker(live=live, url=fake.url)
+        headers = {k.lower(): v for k, v in fake.requests[-1][3].items()}
+        assert headers["apca-api-key-id"] == key
+
+
+def test_history_belongs_to_one_account(fake):
+    broker = AlpacaBroker(url=fake.url)
+    with pytest.raises(RuntimeError, match="history"):
+        broker.restore({"account": "alpaca:OTHER", "seen": None})
+
+
+def test_busy_answers_are_retried_then_reported(fake):
+    broker = AlpacaBroker(url=fake.url)
+    fake.fail_next = 2
+    assert broker.account().equity == 2500.5
+    fake.fail_next = 3
+    with pytest.raises(AlpacaError, match="503"):
+        broker.account()
+
+
+def test_bars_are_paged_and_cut_to_the_regular_session(fake):
+    source = AlpacaData("5m", url=fake.url)
+    market = Market(source, ["SPY", "QQQ"], Calendar(), "5D")
+    market.load(NOW, NOW)
+    assert [f"{t:%H:%M}" for t in market.bars.end] == ["13:35", "20:00"]  # pre-market is dropped
+    assert market.bars.close.notna().all().all()
+    assert fake.requests[0][2]["timeframe"] == "5Min"
+    with pytest.raises(ValueError, match="30m"):
+        AlpacaData("1h", url=fake.url)

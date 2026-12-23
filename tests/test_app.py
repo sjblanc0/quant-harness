@@ -1,0 +1,149 @@
+"""Workspaces, the command line, the daemon and the web page, end to end."""
+
+import json
+import sys
+import threading
+import time
+import urllib.error
+import urllib.request
+
+import pytest
+from typer.testing import CliRunner
+
+from quant_harness import daemon
+from quant_harness.cli import app
+from quant_harness.config import ConfigError, Deployment, Workspace
+from quant_harness.web import make_server
+
+LIVELY = """
+model = "models.example:AboveAverage"
+symbols = ["AAA", "BBB"]
+calendar = "24/7"
+"""
+
+
+def harness(*args, ok=True):
+    result = CliRunner().invoke(app, [str(a) for a in args])
+    if ok and result.exception:
+        raise result.exception
+    return result
+
+
+@pytest.fixture
+def ws(tmp_path, monkeypatch):
+    monkeypatch.setattr("sys.path", list(sys.path))
+    harness("new", tmp_path / "ws")
+    yield Workspace(tmp_path / "ws")
+    for name in [m for m in sys.modules if m.split(".")[0] == "models"]:
+        del sys.modules[name]
+
+
+def test_a_new_workspace_backtests_and_reports(ws):
+    said = harness(
+        "backtest", "example", "--start", "2023-01-01", "--end", "2024-06-30", "-w", ws.root
+    )
+    assert "2023" in said.output and "Total" in said.output
+    assert "example" in harness("status", "-w", ws.root).output
+    assert ".harness/" in (ws.root / ".gitignore").read_text()
+
+
+def write(ws, name, text):
+    (ws.root / "deployments" / f"{name}.toml").write_text(text)
+
+
+def test_mistakes_in_a_deployment_are_explained(ws):
+    for text, message in (
+        ("symbols = ['A']", "missing"),
+        (LIVELY + "colour = 'red'", "unknown settings"),
+        (LIVELY + "mode = 'real'", "'paper' or 'live'"),
+        (LIVELY.replace('"BBB"', '"AAA"'), "without repeats"),
+    ):
+        write(ws, "bad", text)
+        with pytest.raises(ConfigError, match=message):
+            ws.deployments()
+    write(ws, "bad", LIVELY + "[params]\nnope = 1")
+    with pytest.raises(ConfigError, match="nope"):
+        ws.deployment("bad").build_model()
+
+
+def test_real_money_needs_to_be_asked_for_twice(ws):
+    write(ws, "example", LIVELY + "mode = 'live'")
+    with pytest.raises(ConfigError, match="--live"):
+        harness("up", "-w", ws.root)
+    with pytest.raises(ConfigError, match="broker is not"):  # and the simulator is not live
+        harness("tick", "--live", "-w", ws.root)
+
+
+def test_two_deployments_cannot_share_an_account(ws):
+    class Shared:
+        id = "acct"
+
+    class FakeDeployment(Deployment):
+        def build_engine(self, store, now):
+            return type("E", (), {"broker": Shared})()
+
+    pair = [FakeDeployment(n, "m:M", ["A"]) for n in "ab"]
+    with pytest.raises(ConfigError, match="share the account"):
+        daemon.start_engines(pair, ws.store())
+
+
+def test_daemon_starts_trades_and_stops(ws):
+    quick = LIVELY.replace("example:AboveAverage", "quick:Quick")
+    write(ws, "quick", quick + "[data]\nuse = 'synthetic'\nfreq = '2s'")
+    (ws.root / "models" / "quick.py").write_text(
+        "from quant_harness import Model, intraday\n"
+        "class Quick(Model):\n"
+        "    when = intraday('2s')\n"
+        "    window = '10m'\n"
+        "    def decide(self, ctx):\n"
+        "        return {'AAA': 0.5, 'BBB': -0.5}\n"
+    )
+    harness("up", "-d", "-w", ws.root)
+    try:
+        assert daemon.running_pid(ws)
+        with pytest.raises(ConfigError, match="already running"):
+            harness("tick", "-w", ws.root)
+        store, deadline = ws.store(), time.time() + 20
+        while time.time() < deadline and not store.rows("fills", "quick@paper"):
+            time.sleep(0.2)
+        assert {o["symbol"] for o in store.rows("fills", "quick@paper")} == {"AAA", "BBB"}
+        assert "running" in harness("status", "-w", ws.root).output
+        harness("halt", "quick", "-w", ws.root)
+        time.sleep(3)
+        assert store.rows("events", "quick@paper")[0]["status"] == "halted"
+        harness("resume", "quick", "-w", ws.root)
+    finally:
+        assert "Stopped" in harness("down", "-w", ws.root).output
+    assert daemon.running_pid(ws) is None
+    assert store.db.execute("SELECT count(*) FROM events WHERE status='started'").fetchone()[0] == 0
+
+
+def test_web_api_is_local_and_read_only(ws):
+    harness("backtest", "example", "--start", "2024-01-01", "--end", "2024-06-30", "-w", ws.root)
+    server = make_server(ws, 0)
+    port = server.server_address[1]
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+
+    def get(path, host=None, method="GET"):
+        request = urllib.request.Request(f"http://127.0.0.1:{port}{path}", method=method)
+        if host:
+            request.add_header("Host", host)
+        with urllib.request.urlopen(request, timeout=10) as response:
+            return response.read()
+
+    try:
+        assert b"<title>Harness" in get("/") and get("/d/example") == get("/")
+        assert json.loads(get("/api/overview"))["deployments"][0]["name"] == "example"
+        series = json.loads(get("/api/deployment?name=example"))["series"]["backtest"]
+        assert series["metrics"]["days"] == 124 and len(series["breakdowns"]["month"]) == 6
+        for args, status in (
+            (("/api/deployment?name=nope",), 404),
+            (("/api/overview", "evil.example"), 403),
+            (("/api/overview", None, "POST"), 501),
+        ):
+            with pytest.raises(urllib.error.HTTPError) as problem:
+                get(*args)
+            assert problem.value.code == status
+    finally:
+        server.shutdown()
+        server.server_close()

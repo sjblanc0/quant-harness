@@ -1,0 +1,187 @@
+"""A deployment: one TOML file naming a model, its data, its broker and its limits."""
+
+from __future__ import annotations
+
+import importlib
+import re
+import sys
+import tomllib
+from collections.abc import Callable
+from dataclasses import dataclass, field, fields
+from functools import partial
+from pathlib import Path
+from typing import Any
+
+import pandas as pd
+
+from .broker import Broker, Costs, SimBroker
+from .data import Market, Parquet, Synthetic
+from .engine import Engine, Limits
+from .model import Model
+from .schedule import Calendar, calendar
+from .store import Store
+
+MODES = ("paper", "live")
+
+
+class ConfigError(Exception):
+    pass
+
+
+def load_object(path: str) -> Any:
+    """Import "package.module:Name"."""
+    module, _, name = path.partition(":")
+    if not name:
+        raise ConfigError(f"{path!r} should look like 'package.module:Name'")
+    try:
+        return getattr(importlib.import_module(module), name)
+    except (ImportError, AttributeError) as problem:
+        raise ConfigError(f"cannot load {path!r}: {problem}") from problem
+
+
+@dataclass
+class Deployment:
+    name: str
+    model: str
+    symbols: list[str]
+    mode: str = "paper"
+    calendar: str = "XNYS"
+    cash: float = 100_000.0  # starting cash of the simulated broker
+    grace: str = "10m"  # a decision later than this is skipped rather than traded
+    params: dict = field(default_factory=dict)
+    data: dict = field(default_factory=lambda: {"use": "synthetic"})
+    broker: dict = field(default_factory=lambda: {"use": "sim"})
+    costs: dict = field(default_factory=dict)
+    limits: dict = field(default_factory=dict)
+    tables: dict = field(default_factory=dict)
+    root: Path = Path(".")
+
+    @classmethod
+    def read(cls, path: Path) -> Deployment:
+        try:
+            raw = tomllib.loads(path.read_text())
+        except (OSError, tomllib.TOMLDecodeError) as problem:
+            raise ConfigError(f"{path}: {problem}") from problem
+        known = {f.name for f in fields(cls)} - {"root"}
+        if unknown := sorted(set(raw) - known):
+            raise ConfigError(f"{path}: unknown settings {unknown}")
+        if missing := sorted({"model", "symbols"} - set(raw)):
+            raise ConfigError(f"{path}: missing {missing}")
+        folder = path.resolve().parent
+        root = folder.parent if folder.name == "deployments" else folder
+        self = cls(**{"name": path.stem, **raw}, root=root)
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,60}", self.name):
+            raise ConfigError(f"{path}: name may only use letters, digits, '-' and '_'")
+        if self.mode not in MODES:
+            raise ConfigError(f"{path}: mode must be 'paper' or 'live'")
+        if not self.symbols or len(set(self.symbols)) != len(self.symbols):
+            raise ConfigError(f"{path}: symbols must be a list without repeats")
+        return self
+
+    @property
+    def key(self) -> str:
+        """Paper and live records of the same model never mix."""
+        return f"{self.name}@{self.mode}"
+
+    @property
+    def cal(self) -> Calendar:
+        return calendar(self.calendar)
+
+    def build_model(self) -> Model:
+        if str(self.root) not in sys.path:
+            sys.path.insert(0, str(self.root))
+        model = _make(load_object(self.model), self.params, "params")
+        if not isinstance(model, Model):
+            raise ConfigError(f"{self.model} is not a quant_harness.Model")
+        return model
+
+    def build_market(self, window: str) -> Market:
+        options = self._paths(self.data)
+        use = options.pop("use", None)
+        if use == "synthetic":
+            source = _make(partial(Synthetic, calendar=self.calendar), options, "data")
+        elif use == "parquet":
+            source = _make(Parquet, options, "data")
+        elif use == "alpaca":
+            from .alpaca import AlpacaData
+
+            source = _make(AlpacaData, options, "data")
+        else:
+            source = _make(load_object(use or ""), options, "data")
+        tables = {name: self._table(options) for name, options in self.tables.items()}
+        return Market(source, self.symbols, self.cal, window, tables)
+
+    def _table(self, options: dict) -> Callable[[], pd.DataFrame]:
+        options = self._paths(options)
+        if use := options.pop("use", None):
+            return partial(load_object(use), **options)
+        return partial(pd.read_parquet, options["path"])
+
+    def build_broker(self, now: pd.Timestamp) -> Broker:
+        options = dict(self.broker)
+        use, live = options.pop("use", "sim"), self.mode == "live"
+        if use == "sim":
+            costs = _make(Costs, self.costs, "costs")
+            build = partial(SimBroker, self.symbols, self.cash, now, costs)
+        elif use == "alpaca":
+            from .alpaca import AlpacaBroker
+
+            build = partial(AlpacaBroker, live=live)
+        else:
+            build = partial(load_object(use), live=live)
+        broker = _make(build, options, "broker")
+        if broker.live != live:
+            raise ConfigError(f"{self.name}: mode is {self.mode!r} but the broker is not")
+        return broker
+
+    def build_engine(self, store: Store, now: pd.Timestamp) -> Engine:
+        """A production engine, resumed from whatever the store remembers."""
+        model = self.build_model()
+        market, broker = self.build_market(model.window), self.build_broker(now)
+        engine = Engine(self.key, model, market, broker, store, self.build_limits(), self.grace)
+        if store.get(self.key, "cursor") is None and isinstance(broker, SimBroker):
+            store.add_equity(self.key, [(now, self.cash)])
+        engine.resume(now)
+        return engine
+
+    def build_limits(self) -> Limits:
+        return _make(Limits, self.limits, "limits")
+
+    def _paths(self, options: dict) -> dict:
+        """A relative path means relative to the workspace."""
+        options = dict(options)
+        if "path" in options:
+            options["path"] = str(self.root / Path(options["path"]).expanduser())
+        return options
+
+
+def _make(build: Callable, options: dict, table: str) -> Any:
+    try:
+        return build(**options)
+    except TypeError as problem:
+        raise ConfigError(f"[{table}] {problem}") from problem
+
+
+class Workspace:
+    """A private folder: ``deployments/*.toml``, your models, and state in ``.harness/``."""
+
+    def __init__(self, root: Path | str = "."):
+        self.root = Path(root).resolve()
+        self.state = self.root / ".harness"
+
+    def store(self) -> Store:
+        return Store(self.state / "harness.db")
+
+    def deployments(self) -> list[Deployment]:
+        found = [Deployment.read(p) for p in sorted((self.root / "deployments").glob("*.toml"))]
+        names = [d.name for d in found]
+        if repeated := sorted({n for n in names if names.count(n) > 1}):
+            raise ConfigError(f"two deployments are called {repeated}")
+        return found
+
+    def deployment(self, name: str) -> Deployment:
+        for d in self.deployments():
+            if d.name == name:
+                return d
+        have = ", ".join(d.name for d in self.deployments()) or "none"
+        raise ConfigError(f"no deployment called {name!r} in {self.root} (have: {have})")

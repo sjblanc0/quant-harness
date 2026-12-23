@@ -1,0 +1,47 @@
+"""The examples and the README have to keep working."""
+
+import tomllib
+from pathlib import Path
+
+import pytest
+
+from quant_harness import backtest
+from quant_harness.config import Deployment, Workspace
+
+ROOT = Path(__file__).parent.parent
+EXAMPLES = Workspace(ROOT / "examples")
+
+
+@pytest.mark.parametrize("name", [d.name for d in EXAMPLES.deployments()])
+def test_example(name):
+    d = EXAMPLES.deployment(name)
+    model = d.build_model()
+    result = backtest(
+        model, d.build_market(model.window), "2024-06-20", "2024-07-10",
+        limits=d.build_limits(), stress=(),
+    )  # fmt: skip
+    assert result.fills and not result.halted
+
+
+def test_the_day_trader_is_flat_overnight_even_after_a_half_day():
+    d = EXAMPLES.deployment("intraday-trend")
+    seen = {}
+
+    class Watched(type(d.build_model())):
+        def decide(self, ctx):
+            seen[ctx.now] = dict(ctx.account.positions)
+            return super().decide(ctx)
+
+    market = d.build_market(Watched.window)
+    backtest(Watched(), market, "2024-07-02", "2024-07-05", stress=())
+    first = [at for at in seen if at == min(t for t in seen if t.date() == at.date())]
+    assert len(first) == 3 and all(not seen[at] for at in first)
+    assert any(seen.values())
+
+
+def test_the_readme_deployment_is_valid(tmp_path):
+    text = (ROOT / "README.md").read_text().split("```toml\n")[1].split("```")[0]
+    (tmp_path / "d.toml").write_text(text)
+    d = Deployment.read(tmp_path / "d.toml")
+    assert d.build_limits().max_weight == 0.3
+    assert tomllib.loads(text)["broker"]["use"] == "alpaca"

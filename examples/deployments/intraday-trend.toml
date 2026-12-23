@@ -1,0 +1,10 @@
+model = "models.intraday_trend:IntradayTrend"
+symbols = ["AAA", "BBB"]
+grace = "2m"
+
+[data]
+use = "synthetic"
+freq = "5m"
+
+[costs]
+bps = 1

@@ -1,0 +1,14 @@
+model = "models.ridge:Ridge"
+symbols = ["AAA", "BBB", "CCC", "DDD", "EEE", "FFF"]
+
+[params]
+penalty = 10.0
+
+[costs]
+bps = 5         # per trade, of the traded value
+borrow = 0.01   # per year, on short positions
+
+[limits]
+max_gross = 1.0
+max_weight = 0.6
+max_drawdown = 0.2

@@ -1,0 +1,147 @@
+"""Durable memory: one SQLite file holds what happened, what was fitted and what comes next."""
+
+from __future__ import annotations
+
+import json
+import pickle
+import sqlite3
+from pathlib import Path
+from typing import Any
+
+import pandas as pd
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS events (
+    deployment TEXT, kind TEXT, at TEXT, status TEXT, detail TEXT, updated TEXT,
+    PRIMARY KEY (deployment, kind, at)
+);
+CREATE TABLE IF NOT EXISTS orders (
+    id TEXT PRIMARY KEY, deployment TEXT, at TEXT, symbol TEXT, qty REAL, price REAL,
+    status TEXT, detail TEXT
+);
+CREATE TABLE IF NOT EXISTS fills (
+    id TEXT PRIMARY KEY, deployment TEXT, at TEXT, symbol TEXT, qty REAL, price REAL, cost REAL
+);
+CREATE TABLE IF NOT EXISTS equity (
+    deployment TEXT, at TEXT, equity REAL, PRIMARY KEY (deployment, at)
+);
+CREATE TABLE IF NOT EXISTS fits (
+    deployment TEXT, at TEXT, fitted BLOB, PRIMARY KEY (deployment, at)
+);
+CREATE TABLE IF NOT EXISTS state (
+    deployment TEXT, key TEXT, value TEXT, PRIMARY KEY (deployment, key)
+);
+"""
+KEEP_FITS = 10
+
+
+def stamp(time: pd.Timestamp) -> str:
+    """Fixed-width UTC text, so that text order is time order."""
+    return pd.Timestamp(time).tz_convert("UTC").strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+
+
+class Store:
+    """All records of all deployments. Open one per thread; SQLite handles the sharing."""
+
+    def __init__(self, path: Path | str = ":memory:"):
+        if path != ":memory:":
+            Path(path).parent.mkdir(parents=True, exist_ok=True)
+        self.db = sqlite3.connect(path, timeout=30, isolation_level=None)
+        self.db.row_factory = sqlite3.Row
+        if path != ":memory:":
+            self.db.execute("PRAGMA journal_mode=WAL")
+        self.db.executescript(SCHEMA)
+
+    # events ---------------------------------------------------------------------------
+    def record(self, name: str, kind: str, at: pd.Timestamp, status: str, detail: str = ""):
+        self.db.execute(
+            "INSERT OR REPLACE INTO events VALUES (?,?,?,?,?,?)",
+            (name, kind, stamp(at), status, detail, stamp(pd.Timestamp.now("UTC"))),
+        )
+
+    def status(self, name: str, kind: str, at: pd.Timestamp) -> str | None:
+        row = self.db.execute(
+            "SELECT status FROM events WHERE deployment=? AND kind=? AND at=?",
+            (name, kind, stamp(at)),
+        ).fetchone()
+        return row and row[0]
+
+    def mark_interrupted(self, name: str) -> None:
+        """Anything still 'started' was cut off by a crash. It is never run twice."""
+        self.db.execute(
+            "UPDATE events SET status='interrupted', detail='the process stopped mid-event'"
+            " WHERE deployment=? AND status='started'",
+            (name,),
+        )
+
+    # orders, fills, equity --------------------------------------------------------------
+    def add_order(self, name: str, order, status: str, detail: str = "") -> None:
+        self.db.execute(
+            "INSERT OR REPLACE INTO orders VALUES (?,?,?,?,?,?,?,?)",
+            (order.id, name, stamp(order.at), order.symbol, order.qty, order.price, status, detail),
+        )
+
+    def add_fills(self, name: str, fills: list) -> None:
+        self.db.executemany(
+            "INSERT OR IGNORE INTO fills VALUES (?,?,?,?,?,?,?)",
+            [(f.id, name, stamp(f.at), f.symbol, f.qty, f.price, f.cost) for f in fills],
+        )
+
+    def add_equity(self, name: str, marks: list[tuple[pd.Timestamp, float]]) -> None:
+        self.db.executemany(
+            "INSERT OR REPLACE INTO equity VALUES (?,?,?)",
+            [(name, stamp(at), value) for at, value in marks],
+        )
+
+    def equity(self, name: str) -> pd.Series:
+        rows = self.db.execute(
+            "SELECT at, equity FROM equity WHERE deployment=? ORDER BY at", (name,)
+        ).fetchall()
+        index = pd.to_datetime([r["at"] for r in rows], utc=True)
+        return pd.Series([r["equity"] for r in rows], index=index, dtype=float)
+
+    def rows(self, table: str, name: str, limit: int = 100) -> list[dict]:
+        """The newest rows of events, orders or fills."""
+        if table not in ("events", "orders", "fills"):
+            raise ValueError(table)
+        found = self.db.execute(
+            f"SELECT * FROM {table} WHERE deployment=? ORDER BY at DESC, rowid DESC LIMIT ?",
+            (name, limit),
+        )
+        return [dict(r) for r in found]
+
+    # fits -------------------------------------------------------------------------------
+    def save_fit(self, name: str, at: pd.Timestamp, fitted: Any) -> None:
+        self.db.execute(
+            "INSERT OR REPLACE INTO fits VALUES (?,?,?)", (name, stamp(at), pickle.dumps(fitted))
+        )
+        self.db.execute(
+            "DELETE FROM fits WHERE deployment=? AND at NOT IN"
+            " (SELECT at FROM fits WHERE deployment=? ORDER BY at DESC LIMIT ?)",
+            (name, name, KEEP_FITS),
+        )
+
+    def last_fit(self, name: str) -> tuple[pd.Timestamp, Any] | None:
+        row = self.db.execute(
+            "SELECT at, fitted FROM fits WHERE deployment=? ORDER BY at DESC LIMIT 1", (name,)
+        ).fetchone()
+        return row and (pd.Timestamp(row["at"]), pickle.loads(row["fitted"]))
+
+    def last_fit_time(self, name: str) -> str | None:
+        return self.db.execute("SELECT max(at) FROM fits WHERE deployment=?", (name,)).fetchone()[0]
+
+    # state ------------------------------------------------------------------------------
+    def get(self, name: str, key: str, default: Any = None) -> Any:
+        row = self.db.execute(
+            "SELECT value FROM state WHERE deployment=? AND key=?", (name, key)
+        ).fetchone()
+        return default if row is None else json.loads(row[0])
+
+    def set(self, name: str, key: str, value: Any) -> None:
+        self.db.execute(
+            "INSERT OR REPLACE INTO state VALUES (?,?,?)", (name, key, json.dumps(value))
+        )
+
+    def clear(self, name: str) -> None:
+        for table in ("events", "orders", "fills", "equity", "fits", "state"):
+            self.db.execute(f"DELETE FROM {table} WHERE deployment=?", (name,))

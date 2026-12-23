@@ -1,0 +1,154 @@
+"""Keeping deployments running: one thread each, one process per workspace."""
+
+from __future__ import annotations
+
+import fcntl
+import logging
+import os
+import signal
+import threading
+import time
+from contextlib import contextmanager
+
+import pandas as pd
+
+from .config import ConfigError, Deployment, Workspace
+from .engine import Engine
+from .store import Store
+
+log = logging.getLogger("quant_harness")
+RETRY = 10.0  # seconds between looks at an event whose data is late
+HEARTBEAT = 60.0  # longest sleep: equity stays current and a halt takes effect
+
+
+def utcnow() -> pd.Timestamp:
+    return pd.Timestamp.now("UTC")
+
+
+class AlreadyRunning(ConfigError):
+    pass
+
+
+@contextmanager
+def only_one(ws: Workspace):
+    """Hold the workspace lock, so that nothing is ever traded twice."""
+    ws.state.mkdir(parents=True, exist_ok=True)
+    with open(ws.state / "daemon.lock", "a+") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as busy:
+            raise AlreadyRunning("the harness is already running in this workspace") from busy
+        lock.truncate(0)
+        lock.write(str(os.getpid()))
+        lock.flush()
+        try:
+            yield
+        finally:
+            lock.truncate(0)
+
+
+def running_pid(ws: Workspace) -> int | None:
+    """The daemon's process id, or None if nothing holds the lock."""
+    try:
+        with open(ws.state / "daemon.lock") as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return int(lock.read() or 0) or None
+    except FileNotFoundError:
+        pass
+    return None
+
+
+def stop(ws: Workspace, timeout: float = 60.0) -> bool:
+    """Ask the daemon to finish what it is doing and exit."""
+    pid = running_pid(ws)
+    if pid is None:
+        return False
+    os.kill(pid, signal.SIGTERM)
+    deadline = time.monotonic() + timeout
+    while running_pid(ws) and time.monotonic() < deadline:
+        time.sleep(0.1)
+    if running_pid(ws):
+        raise ConfigError(f"process {pid} is still finishing an event; it will stop after it")
+    return True
+
+
+def check(deployments: list[Deployment], allow_live: bool) -> None:
+    if not deployments:
+        raise ConfigError("nothing to run: add a file to deployments/")
+    live = [d.name for d in deployments if d.mode == "live"]
+    if live and not allow_live:
+        raise ConfigError(f"{live} would trade real money; pass --live to allow it")
+
+
+def start_engines(deployments: list[Deployment], store: Store) -> dict[str, Engine]:
+    """Build every engine before any of them trades, so a mistake stops them all."""
+    engines, accounts = {}, {}
+    for d in deployments:
+        engine = d.build_engine(store, utcnow())
+        account = engine.broker.id
+        if account and account in accounts:
+            raise ConfigError(f"{d.name} and {accounts[account]} share the account {account}")
+        accounts[account] = d.name
+        engines[d.name] = engine
+    return engines
+
+
+def tick(ws: Workspace, deployments: list[Deployment], allow_live: bool = False) -> None:
+    """Do whatever is due once, then return. For cron and other schedulers."""
+    check(deployments, allow_live)
+    with only_one(ws):
+        for engine in start_engines(deployments, ws.store()).values():
+            engine.run_due(utcnow)
+
+
+def run(ws: Workspace, deployments: list[Deployment], allow_live: bool = False) -> None:
+    """Run until SIGTERM or Ctrl-C."""
+    check(deployments, allow_live)
+    done = threading.Event()
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        signal.signal(sig, lambda *_: done.set())
+    with only_one(ws):
+        engines = start_engines(deployments, ws.store())
+        threads = [
+            threading.Thread(target=_attend, args=(ws, engine, done), name=name)
+            for name, engine in engines.items()
+        ]
+        for thread in threads:
+            thread.start()
+        log.info("running %s", ", ".join(engines))
+        for thread in threads:
+            thread.join()
+        log.info("stopped")
+
+
+def _attend(ws: Workspace, engine: Engine, done: threading.Event) -> None:
+    """Wake for each event. Trouble in one deployment never stops another."""
+    engine.store = ws.store()
+    failures = 0
+    while not done.is_set():
+        try:
+            engine.run_due(utcnow)
+            if failures:
+                engine.store.set(engine.key, "trouble", None)
+            failures = 0
+        except Exception as problem:  # the data source or broker is unreachable, usually
+            failures += 1
+            log.exception("%s: will retry", engine.key)
+            engine.store.set(engine.key, "trouble", f"{type(problem).__name__}: {problem}")
+        now = utcnow()
+        engine.store.set(engine.key, "seen", now.isoformat())
+        done.wait(_pause(engine, now, failures))
+
+
+def _pause(engine: Engine, now: pd.Timestamp, failures: int) -> float:
+    if failures:
+        return min(RETRY * 2 ** (failures - 1), HEARTBEAT)
+    cursor = pd.Timestamp(engine.store.get(engine.key, "cursor"))
+    schedules = [s for s in (engine.model.when, engine.model.refit) if s]
+    times = [s.next(engine.market.cal, cursor) for s in schedules]
+    waits = [(t - now).total_seconds() for t in times if t is not None]
+    if min(waits, default=HEARTBEAT) <= 0:
+        return RETRY  # due already, so it is waiting for data
+    return min([*waits, HEARTBEAT]) + 0.05
