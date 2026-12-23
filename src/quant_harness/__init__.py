@@ -6,10 +6,9 @@ from .data import Bars, Market, Parquet, Source, Synthetic
 from .engine import Engine, Limits
 from .model import Context, Model
 from .schedule import Calendar, Schedule, daily, intraday, monthly, weekly
-from .signals import Signal
 
 __all__ = [
     "Account", "Bars", "Broker", "Calendar", "Context", "Costs", "Engine", "Fill", "Limits",
-    "Market", "Model", "Order", "OrderRejected", "Parquet", "Result", "Schedule", "Signal",
+    "Market", "Model", "Order", "OrderRejected", "Parquet", "Result", "Schedule",
     "SimBroker", "Source", "Synthetic", "backtest", "daily", "intraday", "monthly", "weekly",
 ]  # fmt: skip

@@ -19,7 +19,6 @@ from .data import Market, Parquet, Synthetic
 from .engine import Engine, Limits
 from .model import Model
 from .schedule import Calendar, calendar
-from .signals import SignalFile
 from .store import Store
 
 MODES = ("paper", "live")
@@ -44,7 +43,7 @@ def load_object(path: str) -> Any:
 class Deployment:
     name: str
     model: str
-    symbols: list[str]  # in the file: a list, or the path of a signal or a text file
+    symbols: list[str]  # in the file: a list, or the path of a text file
     mode: str = "paper"
     calendar: str = "XNYS"
     cash: float = 100_000.0  # starting cash of the simulated broker
@@ -174,8 +173,6 @@ class Deployment:
 
 def _read_symbols(path: Path) -> list[str]:
     try:
-        if path.suffix == ".parquet":
-            return SignalFile.read(path).universe
         return path.read_text().split()
     except (OSError, ValueError) as problem:
         raise ConfigError(f"cannot read symbols from {path}: {problem}") from problem

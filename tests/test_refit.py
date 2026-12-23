@@ -7,6 +7,7 @@ import pytest
 
 from quant_harness import Model, daily
 from quant_harness.config import ConfigError, Deployment
+from quant_harness.data import StaleData
 from quant_harness.store import Store
 from tests.test_engine import Clock, engine
 
@@ -123,3 +124,25 @@ def test_a_trainer_plugs_in_from_the_settings():
     assert (e.model.fit(None), e.model.refit.label, e.keep) == (7, "daily at close+1m", 2)
     with pytest.raises(ConfigError, match="need a trainer"):
         build(level=7).build_model()
+
+
+def test_a_decision_waits_for_an_input_that_is_late():
+    class Waits(Model):
+        when = daily(at="open-30m")
+        window = "30D"
+        arrived = False
+
+        def ready(self, ctx):
+            if not self.arrived:
+                raise StaleData("the table is not there yet")
+
+        def decide(self, ctx):
+            return {"AAA": 1.0}
+
+    model, store = Waits(), Store()
+    e = engine(model, store, Clock("2024-06-03 21:00Z"))
+    assert e.run_due(Clock("2024-06-04 13:01Z")) is False
+    assert store.rows("events", "t@paper") == []
+    model.arrived = True
+    assert e.run_due(Clock("2024-06-04 13:05Z"))
+    assert store.rows("events", "t@paper")[0]["status"] == "done"

@@ -114,8 +114,3 @@ class LayeredTrainer:
 ```
 
 After a restart the slow layer is trained again, since the trainer itself is not saved.
-
-## Models trained somewhere else
-
-If a research project already trains and scores the model on its own schedule, do not move the
-training here. Export its target weights and trade those: see [signals.md](signals.md).
