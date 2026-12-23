@@ -45,3 +45,14 @@ def test_the_readme_deployment_is_valid(tmp_path):
     d = Deployment.read(tmp_path / "d.toml")
     assert d.build_limits().max_weight == 0.3
     assert tomllib.loads(text)["broker"]["use"] == "alpaca"
+
+
+def test_the_first_model_guide_works(tmp_path):
+    text = (ROOT / "docs" / "your-first-model.md").read_text()
+    for block, name in (("```python\n", "momentum.py"), ("```toml\n", "momentum.toml")):
+        (tmp_path / name).write_text(text.split(block)[1].split("```")[0])
+    d = Deployment.read(tmp_path / "momentum.toml")
+    d.model = d.model.removeprefix("models.")
+    model = d.build_model()
+    result = backtest(model, d.build_market(model.window), "2024-01-02", "2024-03-28", stress=())
+    assert result.fills
