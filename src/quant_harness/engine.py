@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import copy
 import logging
 import math
+import threading
 from collections.abc import Callable
 from dataclasses import dataclass
 
@@ -72,6 +74,22 @@ def plan_orders(
     return sorted(trades, key=lambda t: t[1] > 0)
 
 
+class _Training:
+    """One fit running in its own thread."""
+
+    def __init__(self, model: Model, ctx: Context):
+        self.ctx, self.fitted, self.problem = ctx, None, None
+        self.thread = threading.Thread(target=self._run, args=(model,), daemon=True)
+        self.thread.start()
+
+    def _run(self, model: Model) -> None:
+        try:
+            self.fitted = model.fit(self.ctx)
+            model.load(self.fitted)  # one that does not load must not replace one that does
+        except Exception as problem:
+            self.problem = problem
+
+
 class Engine:
     """Runs one deployment's events against its market, broker and store."""
 
@@ -85,23 +103,28 @@ class Engine:
         limits: Limits | None = None,
         grace: str = "10m",
         strict: bool = False,
+        keep: int = 5,
     ):
         self.key, self.model, self.market = key, model, market
         self.broker, self.store, self.limits = broker, store, limits or Limits()
         self.grace = pd.Timedelta(grace)
         self.strict = strict  # raise model errors instead of recording them: for backtests
-        self.fitted = None
+        self.keep = keep  # how many fitted models to hold on to
+        self.fitted, self.version = None, None
+        self._training: _Training | None = None
 
     # production -------------------------------------------------------------------------
     def resume(self, now: pd.Timestamp) -> None:
         """Pick up where the last process stopped, or begin."""
+        last = next((e for e in self.store.rows("events", self.key) if e["kind"] == "fit"), None)
+        if last and last["status"] == "started":  # cut off, and safe to do again
+            self.store.set(self.key, "refit", True)
         self.store.mark_interrupted(self.key)
         if saved := self.store.get(self.key, "broker"):
             self.broker.restore(saved)
         if self.store.get(self.key, "cursor") is None:
             self.store.set(self.key, "cursor", now.isoformat())
-        if fit := self.store.last_fit(self.key):
-            self.fitted = fit[1]
+        self._load_active()
         # Fail now, not at the first decision, if the schedule does not suit the bars.
         when, cal = self.model.when, self.market.cal
         if first := when.next(cal, now):
@@ -116,9 +139,15 @@ class Engine:
         now = clock()
         cursor = pd.Timestamp(self.store.get(self.key, "cursor"))
         self._refresh(now, cursor)
-        if self.model.refit and self.store.last_fit_time(self.key) is None:
-            self.step("fit", now)
+        self._finish_training()
+        if self.model.refit and not self._training:
+            wanted = self.store.get(self.key, "refit")  # by hand, or after a crash
+            if wanted or (self.version is None and self._may_retry(now)):
+                self.store.set(self.key, "refit", None)
+                self._train(now)
         due = self.events(cursor, now)
+        if due:
+            self.market.load_tables()  # they may have changed since the last bar
         last_fit = max((at for kind, at in due if kind == "fit"), default=None)
         for kind, at in due:
             self.sync(at)  # the account must be as of the event, not as of now
@@ -130,15 +159,71 @@ class Engine:
             else:
                 try:
                     self.market.require_fresh(at)
+                    if kind == "decide":
+                        self.model.ready(self._context(at))
                 except StaleData as problem:
                     if not late:
                         return False  # still due: the next call tries again
                     self.store.record(self.key, kind, at, "failed", str(problem))
                 else:
-                    self.step(kind, at)
+                    if kind == "fit":
+                        self._train(at)
+                    else:
+                        self._finish_training()
+                        self._load_active()
+                        self.step(kind, at)
             self.store.set(self.key, "cursor", at.isoformat())
         self.sync(now)
         return True
+
+    # Training runs beside trading. A decision waits up to ``grace`` for a new model, as it would
+    # in a backtest, and after that goes ahead with the current one.
+    def _train(self, at: pd.Timestamp) -> None:
+        if self.store.status(self.key, "fit", at):
+            return
+        if self._training:
+            self.store.record(self.key, "fit", at, "skipped", "the previous fit is still running")
+            return
+        self.store.record(self.key, "fit", at, "started")
+        self._training = _Training(copy.copy(self.model), self._context(at))
+        self._finish_training(wait=self.grace.total_seconds())
+
+    def _finish_training(self, wait: float | None = 0.0) -> None:
+        """Swap in the new model if it is ready. A failed fit leaves the current one in place."""
+        job = self._training
+        if job is None:
+            return
+        job.thread.join(wait)
+        if job.thread.is_alive():
+            return
+        self._training, at = None, job.ctx.now
+        try:
+            if job.problem:
+                raise job.problem
+            new = self.store.save_fit(self.key, at, job.fitted, self.keep)
+        except Exception as problem:
+            log.error("%s: fit at %s failed", self.key, at, exc_info=problem)
+            detail = f"{type(problem).__name__}: {problem}"
+            self.store.record(self.key, "fit", at, "failed", detail)
+        else:
+            self.store.record(self.key, "fit", at, "done", "" if new else "no new model")
+            self._load_active()
+
+    def wait(self) -> None:
+        """Let a fit that is still running finish."""
+        self._finish_training(wait=None)
+
+    def _may_retry(self, now: pd.Timestamp) -> bool:
+        """Without any model yet, a failing first fit is tried again hourly."""
+        last = next((e for e in self.store.rows("events", self.key) if e["kind"] == "fit"), None)
+        return last is None or now - pd.Timestamp(last["at"]) > pd.Timedelta("1h")
+
+    def _load_active(self) -> None:
+        """Use the model the store says is in charge: a rollback may have changed it."""
+        version = self.store.get(self.key, "active")
+        if version and version != self.version:
+            self.fitted = self.model.load(self.store.load_fit(self.key, version))
+            self.version = version
 
     def _refresh(self, now: pd.Timestamp, cursor: pd.Timestamp) -> None:
         bars = self.market.bars
@@ -196,9 +281,7 @@ class Engine:
         return Context(at, symbols, closes_at=closes_at, _bars=view, _tables=tables, **extra)
 
     def _fit(self, at: pd.Timestamp) -> tuple[str, str]:
-        fitted = self.model.fit(self._context(at))
-        self.store.save_fit(self.key, at, fitted)
-        self.fitted = fitted
+        self.fitted = self.model.load(self.model.fit(self._context(at)))
         return "done", ""
 
     def _require_whole_bars(self, at: pd.Timestamp) -> None:
@@ -214,6 +297,8 @@ class Engine:
         self._require_whole_bars(at)
         if self.halted:
             return "halted", self.halted
+        if self.model.refit and self.fitted is None:
+            return "missed", "there is no fitted model yet"
         state = self.store.get(self.key, "model", {})
         ctx = self._context(at, fitted=self.fitted, account=self.broker.account(), state=state)
         targets = self.model.decide(ctx)
@@ -244,6 +329,8 @@ class Engine:
         self.store.set(self.key, "model", state)
         self.store.set(self.key, "targets", {s: w for s, w in weights.items() if w})
         self._save_broker()
+        if self._training:
+            log.info("%s: still training, so %s used the current model", self.key, at)
         detail = f"{len(trades)} orders" + (f", {refused} rejected" if refused else "")
         return "done", detail
 

@@ -51,7 +51,7 @@ def summary(d: Deployment, store: Store) -> dict:
         "metrics": metrics(returns, d.cal.per_year),
         "next": upcoming and upcoming.isoformat(),
         "last": last[0] if last else None,
-        "fitted": store.last_fit_time(d.key),
+        "fitted": store.get(d.key, "active"),
         "halted": store.get(d.key, "halted"),
         "trouble": problem or store.get(d.key, "trouble"),
         "seen": store.get(d.key, "seen"),
