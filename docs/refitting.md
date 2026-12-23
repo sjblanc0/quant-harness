@@ -30,6 +30,14 @@ class MyModel(Model):
 `fit` sees prices and tables up to `ctx.now`, and never the portfolio. Return what `decide` needs:
 coefficients, a tree model, a dictionary of several models, or a network's weights as bytes.
 
+If the result is slow to unpack, such as a large tree model, do that in `load`. It runs once when a
+model takes charge, and what it returns becomes `ctx.fitted`:
+
+```python
+    def load(self, fitted):
+        return parse(fitted)
+```
+
 ## Plugging in a trainer
 
 Keep training apart from trading, and swap it in the settings without touching the model:
@@ -91,7 +99,8 @@ harness rollback NAME      # go back to the one before (or --to VERSION)
 harness refit NAME         # train now, outside the schedule
 ```
 
-A rollback takes effect at the next decision and lasts until the next refit. Raise `keep` for a
+A rollback takes effect at the next decision and lasts until a refit brings a model
+that differs from the newest one. Raise `keep` for a
 longer history. Models are stored in `.harness/harness.db`, so many large ones make it grow.
 
 ## Several layers with their own schedules
@@ -114,3 +123,8 @@ class LayeredTrainer:
 ```
 
 After a restart the slow layer is trained again, since the trainer itself is not saved.
+
+## Models trained somewhere else
+
+If a research project already trains the model on its own schedule, do not move the training here.
+Export each trained version as a [bundle](bundles.md); the harness picks up the newest and runs it.

@@ -85,6 +85,7 @@ class _Training:
     def _run(self, model: Model) -> None:
         try:
             self.fitted = model.fit(self.ctx)
+            model.load(self.fitted)  # one that does not load must not replace one that does
         except Exception as problem:
             self.problem = problem
 
@@ -199,13 +200,13 @@ class Engine:
         try:
             if job.problem:
                 raise job.problem
-            self.store.save_fit(self.key, at, job.fitted, self.keep)
+            new = self.store.save_fit(self.key, at, job.fitted, self.keep)
         except Exception as problem:
             log.error("%s: fit at %s failed", self.key, at, exc_info=problem)
             detail = f"{type(problem).__name__}: {problem}"
             self.store.record(self.key, "fit", at, "failed", detail)
         else:
-            self.store.record(self.key, "fit", at, "done")
+            self.store.record(self.key, "fit", at, "done", "" if new else "no new model")
             self._load_active()
 
     def wait(self) -> None:
@@ -221,7 +222,8 @@ class Engine:
         """Use the model the store says is in charge: a rollback may have changed it."""
         version = self.store.get(self.key, "active")
         if version and version != self.version:
-            self.fitted, self.version = self.store.load_fit(self.key, version), version
+            self.fitted = self.model.load(self.store.load_fit(self.key, version))
+            self.version = version
 
     def _refresh(self, now: pd.Timestamp, cursor: pd.Timestamp) -> None:
         bars = self.market.bars
@@ -279,8 +281,7 @@ class Engine:
         return Context(at, symbols, closes_at=closes_at, _bars=view, _tables=tables, **extra)
 
     def _fit(self, at: pd.Timestamp) -> tuple[str, str]:
-        fitted = self.model.fit(self._context(at))
-        self.fitted = fitted
+        self.fitted = self.model.load(self.model.fit(self._context(at)))
         return "done", ""
 
     def _require_whole_bars(self, at: pd.Timestamp) -> None:

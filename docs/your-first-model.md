@@ -79,6 +79,7 @@ model.
 | A function from prices to weights | call it from `decide` with `ctx.history(...)` |
 | A trained file on disk | load it in the constructor; leave out `refit` |
 | Code in another package | install it beside the harness (`uv tool install --with ../my-package ...`), or import it from the workspace |
+| A model trained in another project | export it as a [bundle](bundles.md) |
 | Extra inputs (fundamentals, signals) | a `[tables.NAME]` section and `ctx.table("NAME")` |
 | Memory between decisions | `ctx.state`, a dictionary of JSON values |
 | A combination of models | call the others' logic from one model's `decide` and blend the weights |

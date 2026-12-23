@@ -51,6 +51,7 @@ my-desk/
 
 - [Try the command line and the web page](docs/try-it.md)
 - [Write, test and deploy a model](docs/your-first-model.md)
+- [Run a model trained in another project](docs/bundles.md)
 - [Refit models: trainers, versions, rolling back](docs/refitting.md)
 - [Run it for real: paper account, live, servers, trouble](docs/operating.md)
 - [Add a data source, broker or dataset](docs/extending.md)

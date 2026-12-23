@@ -110,9 +110,14 @@ class Store:
         return [dict(r) for r in found]
 
     # fitted models ------------------------------------------------------------------------
-    def save_fit(self, name: str, at: pd.Timestamp, fitted: Any, keep: int = 5) -> None:
-        """Put a new model in charge, and drop the oldest ones beyond ``keep``."""
+    def save_fit(self, name: str, at: pd.Timestamp, fitted: Any, keep: int = 5) -> bool:
+        """Put a new model in charge, and drop the oldest ones beyond ``keep``.
+
+        False if it is the newest one again: then nothing changes, and a rollback stands.
+        """
         blob = pickle.dumps(fitted)
+        if (kept := self.fits(name)) and self._blob(name, kept[0][0]) == blob:
+            return False
         self.db.execute("BEGIN IMMEDIATE")
         with self.db:
             self.db.execute("INSERT OR REPLACE INTO fits VALUES (?,?,?)", (name, stamp(at), blob))
@@ -122,6 +127,7 @@ class Store:
                 " (SELECT at FROM fits WHERE deployment=? ORDER BY at DESC LIMIT ?) AND at<>?",
                 (name, name, max(keep, 1), stamp(at)),
             )
+        return True
 
     def fits(self, name: str) -> list[tuple[str, int]]:
         """(version, bytes) of every model kept, newest first. A version is when it was fitted."""
@@ -131,10 +137,13 @@ class Store:
         return [tuple(r) for r in rows]
 
     def load_fit(self, name: str, version: str) -> Any:
+        return pickle.loads(self._blob(name, version))
+
+    def _blob(self, name: str, version: str) -> bytes:
         row = self.db.execute(
             "SELECT fitted FROM fits WHERE deployment=? AND at=?", (name, version)
         ).fetchone()
-        return pickle.loads(row[0])
+        return row[0]
 
     # state ------------------------------------------------------------------------------
     def get(self, name: str, key: str, default: Any = None) -> Any:

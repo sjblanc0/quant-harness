@@ -21,7 +21,7 @@ class Context:
 
     now: pd.Timestamp
     symbols: list[str]
-    fitted: Any = None  # what the latest fit() returned
+    fitted: Any = None  # the model in charge: what fit() returned, after load()
     account: Account | None = None  # None while fitting: a fit must not depend on positions
     state: dict[str, Any] = field(default_factory=dict)  # JSON-able memory between decisions
     closes_at: pd.Timestamp | None = None  # end of the current or latest session
@@ -58,6 +58,11 @@ class Model:
     def fit(self, ctx: Context) -> Any:
         """Train on the data so far. The (picklable) result is saved and becomes ctx.fitted."""
         raise NotImplementedError
+
+    def load(self, fitted: Any) -> Any:
+        """Turn what fit() returned into what decide() uses. Called once per model, not per
+        decision, so parse and check big models here. Raise to refuse one."""
+        return fitted
 
     def ready(self, ctx: Context) -> None:
         """Raise StaleData if an input of your own has not arrived. The decision then waits."""
