@@ -1,6 +1,6 @@
 """The smallest useful model: equal weights, put back in line every month."""
 
-from quant_harness import Model, monthly
+from strata_harness import Model, monthly
 
 
 class EqualWeight(Model):

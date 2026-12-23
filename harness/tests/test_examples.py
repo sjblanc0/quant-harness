@@ -5,10 +5,10 @@ from pathlib import Path
 
 import pytest
 
-from quant_harness import backtest
-from quant_harness.config import Deployment, Workspace
+from strata_harness import backtest
+from strata_harness.config import Deployment, Workspace
 
-ROOT = Path(__file__).parent.parent
+ROOT = Path(__file__).parents[2]
 EXAMPLES = Workspace(ROOT / "examples")
 
 

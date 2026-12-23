@@ -12,7 +12,7 @@ schedule ──> fit(ctx) ──> new fitted model ──> in charge from the ne
 ## The simple way: the model trains itself
 
 ```python
-from quant_harness import Model, daily, monthly
+from strata_harness import Model, daily, monthly
 
 
 class MyModel(Model):
@@ -44,7 +44,7 @@ Keep training apart from trading, and swap it in the settings without touching t
 
 ```python
 # models/train.py
-from quant_harness import monthly
+from strata_harness import monthly
 
 
 class Trainer:

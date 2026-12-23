@@ -4,7 +4,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from quant_harness import Model, daily, weekly
+from strata_harness import Model, daily, weekly
 
 LAGS = (1, 5, 20)
 

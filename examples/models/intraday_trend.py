@@ -4,7 +4,7 @@ from dataclasses import dataclass
 
 import pandas as pd
 
-from quant_harness import Model, intraday
+from strata_harness import Model, intraday
 
 
 @dataclass

@@ -19,8 +19,8 @@ and bars outside the regular session are dropped for you. Intraday bars should s
 
 ## A broker
 
-Implement `Broker` from [`broker.py`](../src/quant_harness/broker.py);
-[`alpaca.py`](../src/quant_harness/alpaca.py) is a complete example. The constructor receives
+Implement `Broker` from [`broker.py`](../harness/src/strata_harness/broker.py);
+[`alpaca.py`](../harness/src/strata_harness/alpaca.py) is a complete example. The constructor receives
 `live=True` or `False`. Two rules matter most:
 
 - `submit` must be safe to repeat: the same `order.id` trades once.
@@ -43,4 +43,4 @@ Anything with `fit(ctx)`, named in `[refit]`: see [refitting.md](refitting.md).
 ## An input of your own that may be late
 
 A model that reads something the harness does not manage can override `ready(ctx)` and raise
-`quant_harness.data.StaleData` while it is missing. The decision then waits, up to `grace`.
+`strata_harness.data.StaleData` while it is missing. The decision then waits, up to `grace`.

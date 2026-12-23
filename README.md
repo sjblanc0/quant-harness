@@ -1,10 +1,10 @@
-# quant-harness
+# strata-harness
 
 Run any trading model on a schedule. You write one class; the harness backtests it, paper trades
 it and trades it live, all with the same code.
 
 ```python
-from quant_harness import Model, daily, weekly
+from strata_harness import Model, daily, weekly
 
 
 class MyModel(Model):
@@ -26,7 +26,7 @@ The harness turns the weights into orders, records everything, and shows it on a
 ## Start
 
 ```sh
-uv tool install git+https://github.com/sjblanc0/quant-harness
+uv tool install "git+https://github.com/sjblanc0/strata-harness#subdirectory=harness"
 harness new my-desk && cd my-desk
 
 harness backtest example    # history, by year, and again at twice the costs
@@ -55,6 +55,12 @@ my-desk/
 - [Refit models: trainers, versions, rolling back](docs/refitting.md)
 - [Run it for real: paper account, live, servers, trouble](docs/operating.md)
 - [Add a data source, broker or dataset](docs/extending.md)
+
+## This repository
+
+- [`harness/`](harness) is the Python package: schedules, data, brokers, records, command line.
+- [`modelfmt/`](modelfmt) will hold **Strata**, a file format and compiler for layered models. For
+  now it is a [draft specification](modelfmt/README.md).
 
 ## Schedules
 

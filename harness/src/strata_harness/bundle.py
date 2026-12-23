@@ -4,7 +4,7 @@ A bundle is a zip file holding ``manifest.json`` and the files it lists:
 
     format      1
     name        what to call it
-    model       "module:Class", the quant_harness.Model that runs it
+    model       "module:Class", the strata_harness.Model that runs it
     through     last session of data it was trained on, "YYYY-MM-DD"
     created_at  UTC
     universe    symbols it trades

@@ -141,7 +141,7 @@ def up(
         raise daemon.AlreadyRunning("the harness is already running in this workspace")
     ws.state.mkdir(parents=True, exist_ok=True)
     log = ws.state / "daemon.log"
-    command = [sys.executable, "-m", "quant_harness", "up", *(names or []), "-w", str(ws.root)]
+    command = [sys.executable, "-m", "strata_harness", "up", *(names or []), "-w", str(ws.root)]
     with open(log, "a") as sink:
         child = subprocess.Popen(
             command + ["--live"] * live, stdin=subprocess.DEVNULL, stdout=sink, stderr=sink,

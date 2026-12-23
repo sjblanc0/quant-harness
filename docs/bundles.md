@@ -21,7 +21,7 @@ trading use the same code. It is an ordinary harness model with a `load`:
 # research/serving.py
 import lightgbm
 
-from quant_harness import Model, intraday
+from strata_harness import Model, intraday
 
 
 class DayTrader(Model):
@@ -42,7 +42,7 @@ class DayTrader(Model):
 ## 2. Export each trained version
 
 ```python
-from quant_harness import Bundle
+from strata_harness import Bundle
 
 Bundle(
     "day-1",
@@ -101,4 +101,4 @@ harness bundle bundles/day-1/2024-06-28.bundle
 ```
 
 A zip file holding `manifest.json` and the files it lists, each with its SHA-256, so any language
-can read it. The fields are described in [`bundle.py`](../src/quant_harness/bundle.py).
+can read it. The fields are described in [`bundle.py`](../harness/src/strata_harness/bundle.py).

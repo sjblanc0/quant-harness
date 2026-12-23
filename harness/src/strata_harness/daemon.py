@@ -16,7 +16,7 @@ from .config import ConfigError, Deployment, Workspace
 from .engine import Engine
 from .store import Store
 
-log = logging.getLogger("quant_harness")
+log = logging.getLogger("strata_harness")
 RETRY = 10.0  # seconds between looks at an event whose data is late
 HEARTBEAT = 60.0  # longest sleep: equity stays current and a halt takes effect
 

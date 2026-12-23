@@ -8,8 +8,8 @@ from urllib.parse import parse_qs, urlsplit
 import pandas as pd
 import pytest
 
-from quant_harness import Calendar, Market, Order, OrderRejected
-from quant_harness.alpaca import AlpacaBroker, AlpacaData, AlpacaError
+from strata_harness import Calendar, Market, Order, OrderRejected
+from strata_harness.alpaca import AlpacaBroker, AlpacaData, AlpacaError
 
 NOW = pd.Timestamp("2024-06-03 20:05Z")
 

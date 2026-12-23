@@ -6,9 +6,9 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from quant_harness import Bundle, Bundles, Model, backtest, daily
-from quant_harness.config import ConfigError, Deployment
-from quant_harness.store import Store
+from strata_harness import Bundle, Bundles, Model, backtest, daily
+from strata_harness.config import ConfigError, Deployment
+from strata_harness.store import Store
 from tests.test_engine import Clock, engine, market
 
 MODEL = "tests.test_bundle:Linear"

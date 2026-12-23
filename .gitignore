@@ -3,6 +3,9 @@
 /deployments/
 /private/
 /data/
+/.plans/
+*.strata
+*.bundle
 .harness/
 .env*
 *.parquet
@@ -10,6 +13,7 @@
 
 .venv/
 dist/
+target/
 __pycache__/
 .pytest_cache/
 .ruff_cache/
