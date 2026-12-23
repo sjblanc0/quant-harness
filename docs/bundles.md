@@ -10,7 +10,7 @@ research project                              harness
 history → features → training ──> bundles/day-1/2024-06-28.bundle ──> decide() on every bar
 ```
 
-The harness always runs the model. It has no way to replay a list of weights decided elsewhere.
+The harness always runs the model. It does not trade lists of weights decided elsewhere.
 
 ## 1. Write the class that runs it
 
