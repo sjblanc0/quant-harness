@@ -126,10 +126,10 @@ def run(ws: Workspace, deployments: list[Deployment], allow_live: bool = False) 
 def _attend(ws: Workspace, engine: Engine, done: threading.Event) -> None:
     """Wake for each event. Trouble in one deployment never stops another."""
     engine.store = ws.store()
-    failures = 0
+    failures, caught_up = 0, True
     while not done.is_set():
         try:
-            engine.run_due(utcnow)
+            caught_up = engine.run_due(utcnow)
             if failures:
                 engine.store.set(engine.key, "trouble", None)
             failures = 0
@@ -139,16 +139,16 @@ def _attend(ws: Workspace, engine: Engine, done: threading.Event) -> None:
             engine.store.set(engine.key, "trouble", f"{type(problem).__name__}: {problem}")
         now = utcnow()
         engine.store.set(engine.key, "seen", now.isoformat())
-        done.wait(_pause(engine, now, failures))
+        done.wait(_pause(engine, now, caught_up, failures))
 
 
-def _pause(engine: Engine, now: pd.Timestamp, failures: int) -> float:
+def _pause(engine: Engine, now: pd.Timestamp, caught_up: bool, failures: int) -> float:
     if failures:
         return min(RETRY * 2 ** (failures - 1), HEARTBEAT)
+    if not caught_up:
+        return RETRY
     cursor = pd.Timestamp(engine.store.get(engine.key, "cursor"))
     schedules = [s for s in (engine.model.when, engine.model.refit) if s]
     times = [s.next(engine.market.cal, cursor) for s in schedules]
-    waits = [(t - now).total_seconds() for t in times if t is not None]
-    if min(waits, default=HEARTBEAT) <= 0:
-        return RETRY  # due already, so it is waiting for data
-    return min([*waits, HEARTBEAT]) + 0.05
+    waits = [(t - now).total_seconds() + 0.05 for t in times if t is not None]
+    return max(min([*waits, HEARTBEAT]), 0.0)

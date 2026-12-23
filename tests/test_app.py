@@ -6,13 +6,16 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from types import SimpleNamespace
 
+import pandas as pd
 import pytest
 from typer.testing import CliRunner
 
-from quant_harness import daemon
+from quant_harness import Calendar, daemon, daily
 from quant_harness.cli import app
 from quant_harness.config import ConfigError, Deployment, Workspace
+from quant_harness.store import Store
 from quant_harness.web import make_server
 
 LIVELY = """
@@ -109,13 +112,31 @@ def test_daemon_starts_trades_and_stops(ws):
         assert {o["symbol"] for o in store.rows("fills", "quick@paper")} == {"AAA", "BBB"}
         assert "running" in harness("status", "-w", ws.root).output
         harness("halt", "quick", "-w", ws.root)
-        time.sleep(3)
-        assert store.rows("events", "quick@paper")[0]["status"] == "halted"
+        deadline = time.time() + 20
+        status = None
+        while time.time() < deadline and status != "halted":
+            time.sleep(0.2)
+            status = store.rows("events", "quick@paper", 1)[0]["status"]
+        assert status == "halted"
         harness("resume", "quick", "-w", ws.root)
     finally:
         assert "Stopped" in harness("down", "-w", ws.root).output
     assert daemon.running_pid(ws) is None
     assert store.db.execute("SELECT count(*) FROM events WHERE status='started'").fetchone()[0] == 0
+
+
+def test_daemon_backs_off_only_when_data_is_late():
+    now = pd.Timestamp("2024-06-03 20:06Z")
+    engine = SimpleNamespace(
+        key="t@paper",
+        store=Store(),
+        model=SimpleNamespace(when=daily(at="close+5m"), refit=None),
+        market=SimpleNamespace(cal=Calendar()),
+    )
+    engine.store.set("t@paper", "cursor", "2024-06-03T19:00:00+00:00")  # one event is due
+    assert daemon._pause(engine, now, caught_up=True, failures=0) == 0
+    assert daemon._pause(engine, now, caught_up=False, failures=0) == daemon.RETRY
+    assert daemon._pause(engine, now, caught_up=True, failures=9) == daemon.HEARTBEAT
 
 
 def test_web_api_is_local_and_read_only(ws):

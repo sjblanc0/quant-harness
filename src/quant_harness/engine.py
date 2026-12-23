@@ -108,8 +108,11 @@ class Engine:
             for at in [first, *when.between(cal, first, first + pd.Timedelta("1D"))[:500]]:
                 self._require_whole_bars(at)
 
-    def run_due(self, clock: Callable[[], pd.Timestamp]) -> None:
-        """Do everything that has come due. Safe to call as often as you like."""
+    def run_due(self, clock: Callable[[], pd.Timestamp]) -> bool:
+        """Do everything that has come due. False if something still waits for its data.
+
+        Safe to call as often as you like.
+        """
         now = clock()
         cursor = pd.Timestamp(self.store.get(self.key, "cursor"))
         self._refresh(now, cursor)
@@ -129,12 +132,13 @@ class Engine:
                     self.market.require_fresh(at)
                 except StaleData as problem:
                     if not late:
-                        return  # still due: the next call tries again
+                        return False  # still due: the next call tries again
                     self.store.record(self.key, kind, at, "failed", str(problem))
                 else:
                     self.step(kind, at)
             self.store.set(self.key, "cursor", at.isoformat())
         self.sync(now)
+        return True
 
     def _refresh(self, now: pd.Timestamp, cursor: pd.Timestamp) -> None:
         bars = self.market.bars
