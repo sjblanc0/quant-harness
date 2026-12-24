@@ -5,9 +5,11 @@ import pickle
 import pandas as pd
 import pytest
 import strata
+from typer.testing import CliRunner
 
 from strata_harness import Calendar, Costs, Synthetic, backtest
-from strata_harness.config import ConfigError, Deployment
+from strata_harness.cli import app
+from strata_harness.config import ConfigError, Deployment, Workspace
 from strata_harness.exported import read_schedule
 from strata_harness.store import Store
 from tests.test_engine import Clock
@@ -237,7 +239,7 @@ def test_a_backtest_never_uses_a_version_from_its_future(tmp_path):
 
 def test_settings(tmp_path):
     with pytest.raises(ConfigError, match="no .strata model"):
-        deployment(tmp_path)
+        start(deployment(tmp_path))
     publish(tmp_path)
     d = deployment(tmp_path, feeds='[refit]\nat = "open-1h"\nkeep = 2')
     engine = start(d)  # without a feed, the pipe reads from [data]
@@ -276,7 +278,43 @@ def test_a_wrongly_named_file_is_refused(tmp_path):
     folder = tmp_path / "models" / "m"
     (folder / "2024-05-31.strata").rename(folder / "2024-06-07.strata")
     with pytest.raises(ConfigError, match="call it 2024-05-31.strata"):
-        deployment(tmp_path)
+        start(deployment(tmp_path))
+
+
+def damaged(root):
+    (root / "models" / "m" / "2024-06-07.strata").write_bytes(b"not a model")
+
+
+def test_a_restart_goes_on_with_the_current_model_when_the_newest_is_unusable(tmp_path):
+    publish(tmp_path)
+    store = Store()
+    start(deployment(tmp_path), store).run_due(Clock("2024-06-03 14:01Z"))
+    field = {"field": ('["close"]', '["vwap"]'), "of": ("bars.close", "bars.vwap")}
+    for spoil in (damaged, lambda root: publish(root, "2024-06-08", **field)):
+        spoil(tmp_path)
+        engine = start(deployment(tmp_path), store, "2024-06-03 14:10Z")
+        assert engine.fitted.model.through == "2024-05-31"
+        with pytest.raises(ConfigError):  # nothing is in charge yet, so say so at once
+            start(deployment(tmp_path))
+    engine.run_due(Clock("2024-06-03 14:31Z"))
+    assert last(engine)[:2] == ("14:30", "done")
+
+
+@pytest.mark.parametrize("others", [True, False])
+def test_every_deployment_can_be_seen_and_halted_whatever_is_broken(tmp_path, others):
+    if others:
+        publish(tmp_path)
+    (tmp_path / "models" / "m").mkdir(parents=True, exist_ok=True)
+    damaged(tmp_path)
+    deployment(tmp_path)
+    place, run = ["-w", str(tmp_path)], CliRunner().invoke
+    for command in ("log", "models", "halt", "resume"):
+        assert run(app, [command, "m", *place]).exit_code == 0
+    shown = run(app, ["status", *place])
+    assert shown.exit_code == 0 and ("ConfigError" in shown.output) != others
+    (tmp_path / "deployments" / "z.toml").write_text("not a deployment")
+    assert run(app, ["halt", "m", *place]).exit_code == 0
+    assert Workspace(tmp_path).store().get("m@paper", "halted")
 
 
 @pytest.mark.parametrize(

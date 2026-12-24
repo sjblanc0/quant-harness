@@ -56,16 +56,31 @@ class Versions:
             if not usable(model.through):
                 raise FileNotFoundError(f"{self.path} was trained on data up to {model.through}")
             return data, model
-        found = sorted(p for p in self.path.glob(f"*{SUFFIX}") if usable(p.stem))
+        found = [p for p in self._files() if usable(p.stem)]
         if not found:
             raise FileNotFoundError(f"no {SUFFIX} model in {self.path} was ready by now")
-        data, model = _read(found[-1])
-        if model.through != found[-1].stem:
-            raise ValueError(
-                f"{found[-1]} was trained through {model.through}, so call it "
-                f"{model.through}{SUFFIX}"
-            )
-        return data, model
+        return _read_version(found[0])
+
+    def newest_sound(self) -> Any:
+        """The newest model that can be read at all, passing over damaged or misnamed files."""
+        for path in self._files():
+            try:
+                return _read_version(path)[1]
+            except (OSError, ValueError):
+                continue
+        return self.newest()[1]  # there is none: say what is wrong with the newest
+
+    def _files(self) -> list[Path]:
+        return sorted(self.path.glob(f"*{SUFFIX}"), reverse=True)
+
+
+def _read_version(path: Path) -> tuple[bytes, Any]:
+    data, model = _read(path)
+    if model.through != path.stem:
+        raise ValueError(
+            f"{path} was trained through {model.through}, so call it {model.through}{SUFFIX}"
+        )
+    return data, model
 
 
 def _read(path: Path) -> tuple[bytes, Any]:
