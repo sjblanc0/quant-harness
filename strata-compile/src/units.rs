@@ -40,7 +40,8 @@ pub fn schedule(text: &str) -> Result<(), String> {
     }
 }
 
-fn anchor(text: &str) -> Result<(), String> {
+/// "open" or "close", with an offset such as "+6m".
+pub fn anchor(text: &str) -> Result<(), String> {
     let rest = text.strip_prefix("open").or_else(|| text.strip_prefix("close"));
     match rest {
         Some("") => Ok(()),

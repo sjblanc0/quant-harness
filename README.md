@@ -60,7 +60,7 @@ my-desk/
 
 - [`harness/`](harness) is the Python package: schedules, data, brokers, records, command line.
 - [`strata-compile/`](strata-compile) is **Strata**, a file format and compiler for layered models, in
-  Rust. It can [compile and check models](strata-compile/README.md); the harness cannot run them yet.
+  Rust. It can [compile and run models](strata-compile/README.md); the harness does not use it yet.
 
 ## Schedules
 

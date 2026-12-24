@@ -76,7 +76,20 @@ fn mistakes_in_a_recipe_are_named() {
         ("weights = \"book\"", "weights = \"score\"", "layer \"book\": nothing uses it"),
         ("fraction = 0.2", "fraction = 0.6", "up to 0.5"),
         ("bars = 5", "bars = 0", "use a whole number from 1"),
-        ("bars = 5", "bars = 5, lag = 1", "return has no setting \"lag\""),
+        ("bars = 5", "bars = 5, lag = 1", "return has no setting \"lag\"; it has bars, within"),
+        ("window = 20", "window = 20, min_bars = 21", "min_bars is more than window"),
+        ("window = 20", "window = 20, within = \"day\"", "use \"session\""),
+        ("decide =", "flat_from = \"noon\"\ndecide =", "flat_from"),
+        (
+            "\"rolling_std\", of = \"r5\", window = 20",
+            "\"session_sum\", of = \"r5\"",
+            "takes a pipe's field",
+        ),
+        (
+            "\"rolling_std\", of = \"r5\"",
+            "\"rolling_std\", of = \"rank5\"",
+            "only has a newest value",
+        ),
         (", bars = 5", "", "return needs \"bars\""),
         (", data = \"trees\"", "", "trees needs data"),
         ("fraction = 0.2", "fraction = 0.2, data = \"trees\"", "long_short does not take data"),
@@ -114,7 +127,9 @@ fn inputs_of_the_wrong_kind_are_refused() {
     assert!(compile_with(&market, TREES).unwrap_err().contains("rank needs one value per symbol"));
     let irregular =
         wrong("every = \"1m\"\n\n[pipes.quotes]", "every = \"irregular\"\n\n[pipes.quotes]");
-    assert!(irregular.contains("return looks back over bars, but its input has no regular bars"));
+    assert!(
+        irregular.contains("return looks back over bars, but its input only has a newest value")
+    );
     let twice = wrong("of = \"r5\" }", "of = \"book\" }");
     assert!(twice.contains("circle"));
 }
@@ -171,21 +186,37 @@ fn no_byte_can_change_unnoticed_and_no_part_can_be_missing() {
     assert!(Model::from_bytes(&[&bytes[..], &[0]].concat()).is_err());
 }
 
-/// A file whose checksums are right, whatever it says.
+/// A file whose checksum is right, whatever it says.
 fn forge(description: &Value, data: &[u8]) -> Vec<u8> {
     let text = serde_json::to_vec(description).unwrap();
-    let mut out = b"\x89STRATA\n\x01\0\0\0\0\0\0\0".to_vec();
-    out.extend((text.len() as u64).to_le_bytes());
-    out.extend(Sha256::digest(&text));
-    out.extend([0; 8]);
-    out.extend(text);
-    out.resize(out.len().next_multiple_of(64), 0);
-    out.extend(data);
+    pack(&[&(text.len() as u64).to_le_bytes(), &text[..], data].concat(), None)
+}
+
+fn pack(contents: &[u8], length: Option<u64>) -> Vec<u8> {
+    let packed = miniz_oxide::deflate::compress_to_vec(contents, 1);
+    let mut out = b"\x89STRATA\n\x02\0\0\0\0\0\0\0".to_vec();
+    out.extend(length.unwrap_or(contents.len() as u64).to_le_bytes());
+    out.extend(Sha256::digest(&packed));
+    out.extend(packed);
     out
 }
 
-fn sha(bytes: &[u8]) -> Value {
-    json!(Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect::<String>())
+#[test]
+fn a_file_has_no_readable_text() {
+    let bytes = day().to_bytes();
+    let has = |text: &str| bytes.windows(text.len()).any(|w| w == text.as_bytes());
+    assert!(has("STRATA"));
+    for text in ["bars", "close", "return", "rolling_std", "BRK.B", "2024-06-28"] {
+        assert!(!has(text), "{text}");
+    }
+}
+
+#[test]
+fn a_file_cannot_unpack_to_more_than_it_says() {
+    let zeros = vec![0; 50_000_000];
+    for length in [None, Some(10), Some(u64::MAX), Some(1 << 40)] {
+        assert!(Model::from_bytes(&pack(&zeros, length)).is_err());
+    }
 }
 
 #[test]
@@ -206,12 +237,10 @@ fn a_forged_file_passes_the_same_checks_as_a_recipe() {
         ("/universe", json!(["A", "A"]), "listed twice"),
         ("/universe", json!([]), "no symbols"),
         ("/through", json!("2024-06-31"), "through"),
-        ("/data/0/offset", json!(64), "not where it should be"),
-        ("/data/0/offset", json!(u64::MAX), "not where it should be"),
-        ("/data/0/length", json!(u64::MAX), "not where it should be"),
-        ("/data/0/length", json!(8), "damaged"),
+        ("/data/0/length", json!(u64::MAX), "cut off"),
+        ("/data/0/length", json!(8), "cut off"),
         ("/data/0/kind", json!("code"), "unknown kind"),
-        ("/data", json!([]), "extra bytes"),
+        ("/data", json!([]), "extra data"),
     ] {
         let found = change(path, value);
         assert!(found.contains(message), "{path}: {found}");
@@ -236,7 +265,6 @@ fn random_damage_with_right_checksums_never_crashes_the_reader() {
         data.truncate(if random(4) == 0 { random(data.len()) } else { data.len() });
         let mut description = good.clone();
         description["data"][0]["length"] = json!(data.len());
-        description["data"][0]["sha256"] = sha(&data);
         if let Ok(model) = Model::from_bytes(&forge(&description, &data)) {
             assert_eq!(Model::from_bytes(&model.to_bytes()).unwrap(), model);
         }

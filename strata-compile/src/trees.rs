@@ -30,6 +30,9 @@ pub struct Tree {
 }
 
 const CATEGORICAL: u8 = 1;
+const DEFAULT_LEFT: u8 = 2;
+const MISSING_ZERO: u8 = 1;
+const MISSING_NAN: u8 = 2;
 
 impl Forest {
     pub fn from_lightgbm(text: &str) -> Result<Forest, String> {
@@ -105,6 +108,15 @@ impl Forest {
         Ok(())
     }
 
+    /// One prediction from one value per feature. NaN is a missing value.
+    pub fn predict(&self, x: &[f64]) -> f64 {
+        let sum: f64 = self.trees.iter().map(|t| t.predict(x)).sum();
+        match self.transform {
+            Transform::None => sum,
+            Transform::Sigmoid(scale) => 1.0 / (1.0 + (-scale * sum).exp()),
+        }
+    }
+
     pub fn to_bytes(&self) -> Vec<u8> {
         let mut out = vec![];
         let count = |out: &mut Vec<u8>, n: usize| out.extend((n as u32).to_le_bytes());
@@ -164,6 +176,28 @@ impl Forest {
 }
 
 impl Tree {
+    /// Follows LightGBM's own rules, those for zeros and missing values included.
+    fn predict(&self, x: &[f64]) -> f64 {
+        let mut at = if self.feature.is_empty() { !0 } else { 0 };
+        while at >= 0 {
+            let node = at as usize;
+            let (rules, mut value) = (self.rules[node], x[self.feature[node] as usize]);
+            let missing = rules >> 2;
+            if value.is_nan() && missing != MISSING_NAN {
+                value = 0.0;
+            }
+            let blank = match missing {
+                MISSING_ZERO => value.abs() <= f64::from(1e-35_f32),
+                MISSING_NAN => value.is_nan(),
+                _ => false,
+            };
+            let left =
+                if blank { rules & DEFAULT_LEFT != 0 } else { value <= self.threshold[node] };
+            at = if left { self.left[node] } else { self.right[node] };
+        }
+        self.leaf[!at as usize]
+    }
+
     fn check(&self, features: usize) -> Result<(), String> {
         let (nodes, leaves) = (self.feature.len(), self.leaf.len());
         let lengths = [self.threshold.len(), self.rules.len(), self.left.len(), self.right.len()];

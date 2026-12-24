@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
-use crate::layers::{Blanks, Gives, Kind, Takes};
+use crate::layers::{Blanks, Gives, Kind, Settings, Takes};
 use crate::recipe::{IfMissing, Per, Recipe};
 use crate::trees::Forest;
 use crate::{units, Problems, Result};
@@ -22,13 +22,43 @@ pub struct Plan {
 #[serde(deny_unknown_fields)]
 pub struct PipePlan {
     /// How many of its newest bars a decision uses.
-    pub bars: u64,
+    pub bars: usize,
+    /// Set if a layer reads whole sessions: this many finished ones, and all of the current one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sessions: Option<usize>,
     /// Every layer that depends on it, directly or through others.
     pub feeds: Vec<String>,
 }
 
+/// One layer, ready to run: everything is looked up and checked.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Step {
+    pub name: String,
+    pub kind: &'static Kind,
+    pub settings: Settings,
+    pub inputs: Vec<Input>,
+    pub data: Vec<String>,
+    pub per: Per,
+    /// The pipe whose bars it steps through, if it can be looked back over.
+    pub pipe: Option<String>,
+    /// How many of its newest values are needed.
+    pub rows: usize,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Input {
+    Field(String, String),
+    /// An earlier step.
+    Step(usize),
+}
+
+/// The most bars of one pipe that a decision may need.
+const MOST_BARS: usize = 1_000_000;
+
+type Kinds<'a> = BTreeMap<&'a str, (&'static Kind, Settings)>;
+
 enum Source<'a> {
-    Pipe(&'a str),
+    Pipe(&'a str, Vec<&'a str>),
     Layer(&'a str),
 }
 
@@ -38,11 +68,11 @@ struct Flow {
     per: Per,
     weights: bool,
     blank: bool,
-    /// Seconds between bars. None if there is no regular step to look back over.
-    step: Option<u64>,
+    /// The pipe whose bars it steps through. None if there is only a newest value.
+    pipe: Option<String>,
 }
 
-pub fn check(recipe: &Recipe, forests: &BTreeMap<String, Forest>) -> Result<Plan> {
+pub fn check(recipe: &Recipe, forests: &BTreeMap<String, Forest>) -> Result<(Plan, Vec<Step>)> {
     let mut problems = vec![];
     let mut note = |place: &str, problem: String| problems.push(format!("{place}: {problem}"));
 
@@ -51,6 +81,9 @@ pub fn check(recipe: &Recipe, forests: &BTreeMap<String, Forest>) -> Result<Plan
     }
     if let Err(e) = units::schedule(&recipe.decide) {
         note("recipe", e);
+    }
+    if let Some(Err(e)) = recipe.flat_from.as_deref().map(units::anchor) {
+        note("recipe", format!("flat_from = {e}"));
     }
     for (name, pipe) in &recipe.pipes {
         let place = format!("pipe {name:?}");
@@ -81,7 +114,7 @@ pub fn check(recipe: &Recipe, forests: &BTreeMap<String, Forest>) -> Result<Plan
 
     // What each layer uses. Later checks need all of this to be right.
     let mut sources: BTreeMap<&str, Vec<Source>> = BTreeMap::new();
-    let mut kinds: BTreeMap<&str, (&Kind, u64)> = BTreeMap::new();
+    let mut kinds: Kinds = BTreeMap::new();
     let mut used: BTreeSet<&str> = BTreeSet::from([recipe.output.weights.as_str()]);
     let mut fields: BTreeSet<(&str, &str)> = BTreeSet::new();
     let mut data: BTreeSet<&str> = BTreeSet::new();
@@ -97,13 +130,13 @@ pub fn check(recipe: &Recipe, forests: &BTreeMap<String, Forest>) -> Result<Plan
                 continue;
             }
         };
-        match kind.lookback(layer) {
-            Ok(back) => drop(kinds.insert(name, (kind, back))),
+        match kind.read(layer) {
+            Ok(settings) => drop(kinds.insert(name, (kind, settings))),
             Err(e) => note(&place, e),
         }
         let of = layer.of.list();
         let count = match kind.takes {
-            Takes::One | Takes::Pipe(_) => of.len() == 1,
+            Takes::One | Takes::Field | Takes::Pipe(_) => of.len() == 1,
             Takes::Two => of.len() == 2,
             Takes::Any => !of.is_empty(),
         };
@@ -127,13 +160,13 @@ pub fn check(recipe: &Recipe, forests: &BTreeMap<String, Forest>) -> Result<Plan
                         Err(format!("pipe {head:?} has no field {missing:?}"))
                     } else {
                         fields.extend(wanted.iter().map(|w| (head, *w)));
-                        Ok(Source::Pipe(head))
+                        Ok(Source::Pipe(head, wanted.to_vec()))
                     }
                 }
                 (Some(pipe), Some(field), None) => {
                     if pipe.fields.iter().any(|f| f == field) {
                         fields.insert((head, field));
-                        Ok(Source::Pipe(head))
+                        Ok(Source::Pipe(head, vec![field]))
                     } else {
                         Err(format!("pipe {head:?} has no field {field:?}"))
                     }
@@ -147,6 +180,9 @@ pub fn check(recipe: &Recipe, forests: &BTreeMap<String, Forest>) -> Result<Plan
                     kind.name,
                     wanted.join(" and ")
                 )),
+                (None, None, _) if kind.takes == Takes::Field => {
+                    Err(format!("{} takes a pipe's field, not {reference:?}", kind.name))
+                }
                 (None, None, _) if recipe.layers.contains_key(head) => {
                     used.insert(head);
                     Ok(Source::Layer(head))
@@ -200,8 +236,8 @@ pub fn check(recipe: &Recipe, forests: &BTreeMap<String, Forest>) -> Result<Plan
     }
 
     let order = sort(&sources)?;
-    flow(recipe, &order, &sources, &kinds)?;
-    Ok(plan(recipe, &order, &sources, &kinds))
+    let flows = flow(recipe, &order, &sources, &kinds)?;
+    plan(recipe, &order, &sources, kinds, flows)
 }
 
 fn pipe_step(every: &str) -> std::result::Result<Option<u64>, String> {
@@ -217,7 +253,7 @@ fn sort<'a>(sources: &BTreeMap<&'a str, Vec<Source<'a>>>) -> Result<Vec<&'a str>
     for (name, from) in sources {
         let layers = from.iter().filter_map(|s| match s {
             Source::Layer(l) => Some(*l),
-            Source::Pipe(_) => None,
+            Source::Pipe(..) => None,
         });
         waiting.insert(name, 0);
         for layer in layers {
@@ -250,23 +286,23 @@ fn flow(
     recipe: &Recipe,
     order: &[&str],
     sources: &BTreeMap<&str, Vec<Source>>,
-    kinds: &BTreeMap<&str, (&Kind, u64)>,
-) -> Result<()> {
+    kinds: &Kinds,
+) -> Result<BTreeMap<String, Flow>> {
     let mut problems = vec![];
-    let mut flows: BTreeMap<&str, Flow> = BTreeMap::new();
+    let mut flows: BTreeMap<String, Flow> = BTreeMap::new();
     for name in order {
-        let (kind, back) = kinds[name];
+        let (kind, settings) = &kinds[name];
         let inputs: Vec<Flow> = sources[name]
             .iter()
             .map(|source| match source {
-                Source::Layer(layer) => flows[layer].clone(),
-                Source::Pipe(pipe) => {
-                    let pipe = &recipe.pipes[*pipe];
+                Source::Layer(layer) => flows[*layer].clone(),
+                Source::Pipe(name, _) => {
+                    let pipe = &recipe.pipes[*name];
                     Flow {
                         per: pipe.per,
                         weights: false,
                         blank: pipe.if_missing == IfMissing::Blank,
-                        step: pipe_step(&pipe.every).unwrap_or(None),
+                        pipe: (pipe.every != "irregular").then(|| name.to_string()),
                     }
                 }
             })
@@ -274,15 +310,19 @@ fn flow(
         let mut note = |problem: String| problems.push(format!("layer {name:?}: {problem}"));
         let per_symbol = inputs.iter().any(|f| f.per == Per::Symbol);
         let blank = inputs.iter().any(|f| f.blank);
-        let step = inputs[0].step.filter(|_| inputs.iter().all(|f| f.step == inputs[0].step));
+        let same = inputs.iter().all(|f| f.pipe == inputs[0].pipe);
+        let pipe = inputs[0].pipe.clone().filter(|_| same);
         if inputs.iter().any(|f| f.weights) {
             note(format!("{} cannot take weights", kind.name));
         }
         if kind.across_symbols && !per_symbol {
             note(format!("{} needs one value per symbol, not one for the market", kind.name));
         }
-        if back > 0 && step.is_none() {
-            note(format!("{} looks back over bars, but its input has no regular bars", kind.name));
+        if (settings.lookback() > 0 || kind.takes == Takes::Field) && pipe.is_none() {
+            note(format!(
+                "{} looks back over bars, but its input only has a newest value",
+                kind.name
+            ));
         }
         if kind.blanks == Blanks::Refuse && blank {
             note(format!(
@@ -296,36 +336,50 @@ fn flow(
             _ => Per::Market,
         };
         let weights = kind.gives == Gives::Weights;
-        flows
-            .insert(name, Flow { per, weights, blank: blank && kind.blanks == Blanks::Pass, step });
+        let blank = blank && kind.blanks == Blanks::Pass;
+        let pipe = pipe.filter(|_| !kind.newest_only);
+        flows.insert(name.to_string(), Flow { per, weights, blank, pipe });
     }
     let output = recipe.output.weights.as_str();
     if !flows[output].weights {
         problems.push(format!("output: layer {output:?} does not give weights"));
     }
     if problems.is_empty() {
-        Ok(())
+        Ok(flows)
     } else {
         Err(Problems(problems))
     }
 }
 
-fn plan(
+fn plan<'a>(
     recipe: &Recipe,
-    order: &[&str],
-    sources: &BTreeMap<&str, Vec<Source>>,
-    kinds: &BTreeMap<&str, (&Kind, u64)>,
-) -> Plan {
+    order: &[&'a str],
+    sources: &BTreeMap<&'a str, Vec<Source<'a>>>,
+    mut kinds: Kinds<'a>,
+    mut flows: BTreeMap<String, Flow>,
+) -> Result<(Plan, Vec<Step>)> {
     // From the output back: a layer needs as much of its input as its users need of it, and
     // whatever it looks back over.
-    let mut layer_bars: BTreeMap<&str, u64> = BTreeMap::new();
-    let mut pipe_bars: BTreeMap<&str, u64> = BTreeMap::new();
+    let mut layer_bars: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut pipe_bars: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut sessions: BTreeMap<&str, usize> = BTreeMap::new();
     for name in order.iter().rev() {
-        let need = layer_bars.get(name).copied().unwrap_or(1) + kinds[name].1;
+        let (kind, settings) = &kinds[name];
+        let need = *layer_bars.entry(name).or_insert(1) + settings.lookback();
+        if need > MOST_BARS {
+            let problem = format!("layer {name:?}: it needs more than {MOST_BARS} bars");
+            return Err(problem.into());
+        }
         for source in &sources[name] {
             let bars = match source {
                 Source::Layer(layer) => layer_bars.entry(layer).or_default(),
-                Source::Pipe(pipe) => pipe_bars.entry(pipe).or_default(),
+                Source::Pipe(pipe, _) => {
+                    if kind.takes == Takes::Field {
+                        let past = sessions.entry(pipe).or_default();
+                        *past = settings.whole("sessions").unwrap_or(0).max(*past);
+                    }
+                    pipe_bars.entry(pipe).or_default()
+                }
             };
             *bars = need.max(*bars);
         }
@@ -335,14 +389,40 @@ fn plan(
         for name in order {
             let touched = sources[name].iter().any(|source| match source {
                 Source::Layer(layer) => reached.contains(layer),
-                Source::Pipe(p) => p == pipe,
+                Source::Pipe(p, _) => p == pipe,
             });
             if touched {
                 reached.insert(name);
             }
         }
         let feeds = order.iter().filter(|n| reached.contains(*n)).map(|n| n.to_string()).collect();
-        (pipe.clone(), PipePlan { bars: pipe_bars[pipe.as_str()], feeds })
+        let sessions = sessions.get(pipe.as_str()).copied();
+        (pipe.clone(), PipePlan { bars: pipe_bars[pipe.as_str()], sessions, feeds })
     });
-    Plan { order: order.iter().map(|n| n.to_string()).collect(), pipes: pipes.collect() }
+    let plan =
+        Plan { order: order.iter().map(|n| n.to_string()).collect(), pipes: pipes.collect() };
+
+    let place: BTreeMap<&str, usize> = order.iter().enumerate().map(|(i, n)| (*n, i)).collect();
+    let steps = order.iter().map(|name| {
+        let (kind, settings) = kinds.remove(name).expect("every layer has a kind");
+        let flow = flows.remove(*name).expect("every layer has a flow");
+        let inputs = sources[name].iter().flat_map(|source| match source {
+            Source::Layer(layer) => vec![Input::Step(place[layer])],
+            Source::Pipe(pipe, fields) => {
+                fields.iter().map(|f| Input::Field(pipe.to_string(), f.to_string())).collect()
+            }
+        });
+        Step {
+            name: name.to_string(),
+            kind,
+            settings,
+            inputs: inputs.collect(),
+            data: recipe.layers[*name].data.as_ref().map_or(vec![], |d| d.list().to_vec()),
+            per: flow.per,
+            pipe: flow.pipe,
+            rows: layer_bars[name],
+        }
+    });
+    let steps = steps.collect();
+    Ok((plan, steps))
 }

@@ -67,13 +67,13 @@ fn run(command: Command) -> Result<(), Box<dyn Error>> {
             }
             let symbols = read(&universe)?.split_whitespace().map(String::from).collect();
             let model = strata::build(&read(&recipe)?, &files, symbols, &through)?;
-            write(&out, &model.to_bytes())?;
+            strata::write(&out, &model.to_bytes())?;
             print(&model);
             println!("wrote   {}", out.display());
         }
         Command::Layers => {
             for (name, about) in strata::layer_types() {
-                println!("{name:<14}{about}");
+                println!("{name:<20}{about}");
             }
         }
         Command::Show { file, json } => {
@@ -93,21 +93,12 @@ fn read(path: &Path) -> Result<String, String> {
     fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))
 }
 
-/// In one step, so nobody ever reads half a model.
-fn write(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    let part = path.with_extension(format!("{}.part", std::process::id()));
-    let done = fs::write(&part, bytes).and_then(|()| fs::rename(&part, path));
-    done.map_err(|e| {
-        let _ = fs::remove_file(&part);
-        format!("{}: {e}", path.display())
-    })
-}
-
 fn print(model: &Model) {
     let (recipe, plan) = (model.recipe(), model.plan());
     let count = model.universe().len();
     println!("{}, trained through {}, {count} symbols", recipe.name, model.through());
-    println!("decides {}", recipe.decide);
+    let flat = recipe.flat_from.as_ref().map_or(String::new(), |f| format!(", flat from {f}"));
+    println!("decides {}{flat}", recipe.decide);
     for (name, pipe) in &recipe.pipes {
         let missing = match pipe.if_missing {
             IfMissing::Wait => "wait",
@@ -118,7 +109,13 @@ fn print(model: &Model) {
         let per = if pipe.per == Per::Symbol { "per symbol" } else { "for the market" };
         let age = pipe.max_age.as_ref().map_or(String::new(), |a| format!(" or older than {a}"));
         println!("pipe    {name}: {} {per}, {}", pipe.fields.join(", "), pipe.every);
-        println!("          needs {} bars; if missing{age}: {missing}", plan.pipes[name].bars);
+        let needs = match plan.pipes[name].sessions {
+            None => String::new(),
+            Some(0) => ", and all of the session".into(),
+            Some(n) => format!(", and all of the session and the {n} before"),
+        };
+        println!("          needs {} bars{needs}", plan.pipes[name].bars);
+        println!("          if missing{age}: {missing}");
         println!("          feeds {}", plan.pipes[name].feeds.join(", "));
     }
     println!("layers  {} -> weights", plan.order.join(" -> "));
