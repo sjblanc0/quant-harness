@@ -10,7 +10,6 @@ every = "1m"
 fields = ["bid", "ask"]
 per = "symbol"
 every = "1m"
-max_age = "2m"
 if_missing = "skip_symbol"
 
 [layers]

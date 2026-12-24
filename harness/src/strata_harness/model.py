@@ -25,6 +25,7 @@ class Context:
     account: Account | None = None  # None while fitting: a fit must not depend on positions
     state: dict[str, Any] = field(default_factory=dict)  # JSON-able memory between decisions
     closes_at: pd.Timestamp | None = None  # end of the current or latest session
+    note: str = ""  # decide() may say something for the log
     _bars: Bars | None = None
     _tables: Mapping[str, pd.DataFrame] = field(default_factory=dict)
 
@@ -64,8 +65,18 @@ class Model:
         decision, so parse and check big models here. Raise to refuse one."""
         return fitted
 
+    def schedule(self, fitted: Any) -> Schedule:
+        """When decide() runs, for models whose fitted part brings its own schedule."""
+        return self.when
+
+    def prepare(self, start: pd.Timestamp, end: pd.Timestamp) -> None:
+        """A backtest over this period begins: fetch inputs of your own for it here."""
+
     def ready(self, ctx: Context) -> None:
-        """Raise StaleData if an input of your own has not arrived. The decision then waits."""
+        """Raise StaleData if an input of your own has not arrived. The decision then waits.
+
+        Called in paper and live trading only, again and again until it returns.
+        """
 
     def decide(self, ctx: Context) -> Targets:
         """Target weights by symbol, as fractions of equity. Symbols left out go to zero.

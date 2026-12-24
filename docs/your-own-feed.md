@@ -67,10 +67,10 @@ fields = { book_value = "bvps" }
 
 - `use` is `module:Class`, from your workspace or an installed package.
 - `fields` is only needed where the pipe has another name for a field: `{ pipe's name = "yours" }`.
-- Everything else is passed to `__init__`. A relative `path` starts at the workspace.
+- Everything else is passed to `__init__`, once per start of the harness. A relative `path` starts at the workspace.
 - Keep keys and passwords out of the file. Read them in `__init__`, from the environment.
 
-Deployments refuse `[feeds]` until the harness can run Strata models. Until then, use step 3.
+A pipe without a feed reads from the deployment's `[data]`, if that has its fields.
 
 ## 3. Try it
 

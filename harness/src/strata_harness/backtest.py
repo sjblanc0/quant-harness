@@ -49,6 +49,7 @@ def backtest(
     begin = sessions.index[0].tz_localize(cal.tz).tz_convert("UTC")
     finish = sessions["close"].iloc[-1]
     market.load(begin, finish)
+    model.prepare(begin, finish)
     costs, fits = costs or Costs(), {}
     scales = (1.0, *stress)
 
@@ -60,12 +61,19 @@ def backtest(
         store.add_equity("backtest", [(begin, cash)])
         if model.refit:
             engine.step("fit", begin)
-        events = engine.events(begin, finish)
-        for i, (kind, at) in enumerate(events):
-            engine.sync(at)
-            engine.step(kind, at)
-            if progress and i % 50 == 0:
-                progress((done + i / len(events)) / len(scales))
+        days = [*sessions["close"].iloc[:-1], finish]
+        after = begin
+        for i, until in enumerate(days):
+            due = engine.events(after, until)
+            while due:
+                kind, at = due.pop(0)
+                engine.sync(at)
+                engine.step(kind, at)
+                if kind == "fit":  # the new model may have its own schedule
+                    due = [e for e in due if e[1] == at] + engine.events(at, until)
+            after = until
+            if progress:
+                progress((done + i / len(days)) / len(scales))
         engine.sync(finish)
         return store, engine
 

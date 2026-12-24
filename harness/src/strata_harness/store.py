@@ -116,7 +116,8 @@ class Store:
         False if it is the newest one again: then nothing changes, and a rollback stands.
         """
         blob = pickle.dumps(fitted)
-        if (kept := self.fits(name)) and self._blob(name, kept[0][0]) == blob:
+        same = (kept := self.fits(name)) and self._blob(name, kept[0][0]) == blob
+        if same and self.get(name, "active"):
             return False
         self.db.execute("BEGIN IMMEDIATE")
         with self.db:

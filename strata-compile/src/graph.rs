@@ -102,9 +102,10 @@ pub fn check(recipe: &Recipe, forests: &BTreeMap<String, Forest>) -> Result<(Pla
         });
         match pipe.max_age.as_deref().map(units::duration) {
             Some(Err(e)) => note(&place, format!("max_age = {e}")),
-            Some(Ok(age)) if step.is_some_and(|step| age < step) => {
-                note(&place, "max_age is shorter than every, so its data is always too old".into())
-            }
+            Some(Ok(_)) if step.is_some() => note(
+                &place,
+                "max_age is for irregular data: a regular pipe only ever uses the bar that just ended".into(),
+            ),
             _ => {}
         }
         if recipe.layers.contains_key(name) {

@@ -97,7 +97,7 @@ fn mistakes_in_a_recipe_are_named() {
         ("\"spread\"]", "\"spread\", \"volume\"]", "trained on 6 features, but \"of\" lists 7"),
         ("\"r5\", \"r30\", \"wild\"", "\"r30\", \"r5\", \"wild\"", "another order than trained"),
         ("every 30m from", "every 30 from", "decide"),
-        ("max_age = \"2m\"", "max_age = \"30s\"", "always too old"),
+        ("if_missing =", "max_age = \"2m\"\nif_missing =", "max_age is for irregular data"),
         ("per = \"symbol\"", "per = \"stock\"", "stock"),
         ("if_missing", "if_mising", "if_mising"),
         ("name = \"day-1\"", "name = \"../day\"", "is not a name"),
@@ -114,7 +114,7 @@ fn mistakes_in_a_recipe_are_named() {
 
 #[test]
 fn all_mistakes_are_reported_at_once() {
-    assert!(wrong("fraction = 0.2", "fraction = ").starts_with("recipe, line 24: "));
+    assert!(wrong("fraction = 0.2", "fraction = ").starts_with("recipe, line 23: "));
     let recipe = RECIPE.replace("bars = 5", "bars = 0").replace("fraction = 0.2", "fraction = 9");
     assert_eq!(compile_with(&recipe, TREES).unwrap_err().lines().count(), 2);
 }

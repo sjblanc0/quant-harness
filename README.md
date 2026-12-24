@@ -51,7 +51,7 @@ my-desk/
 
 - [Try the command line and the web page](docs/try-it.md)
 - [Write, test and deploy a model](docs/your-first-model.md)
-- [Run a model trained in another project](docs/bundles.md)
+- [Run a model trained in another project](docs/strata-models.md)
 - [Refit models: trainers, versions, rolling back](docs/refitting.md)
 - [Run it for real: paper account, live, servers, trouble](docs/operating.md)
 - [Write a feed: your own data for a Strata model](docs/your-own-feed.md)
@@ -61,7 +61,7 @@ my-desk/
 
 - [`harness/`](harness) is the Python package: schedules, data, brokers, records, command line.
 - [`strata-compile/`](strata-compile) is **Strata**, a file format and compiler for layered models, in
-  Rust. It can [compile and run models](strata-compile/README.md); the harness does not use it yet.
+  Rust. The harness runs the [files it makes](strata-compile/README.md).
 
 ## Schedules
 
