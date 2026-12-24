@@ -32,6 +32,15 @@ class Filings:
         """Rows of time, symbol, known_at and the fields."""
 ```
 
+Save it in your workspace, say in `my_feeds.py`, and name it in the deployment. Other keys are passed
+to `__init__`, and `fields` is only needed where the pipe uses another name:
+
+```toml
+[feeds.fundamentals]
+use = "my_feeds:Filings"
+fields = { book_value = "bvps" }
+```
+
 - `time` is what a row describes: a bar's start, a session's date, or for an irregular feed any
   moment, such as the end of a quarter.
 - `known_at` is when the row could first have been used, with a timezone. That keeps the future out

@@ -1,6 +1,7 @@
 """Feeds connected to the pipes of a real Strata model."""
 
 import json
+import sys
 
 import numpy as np
 import pandas as pd
@@ -302,3 +303,33 @@ def test_feeds_without_a_strata_model_are_refused_for_now(tmp_path):
     path.write_text('model = "m:M"\nsymbols = ["A"]\n[feeds.bars]\nuse = "synthetic"\n')
     with pytest.raises(ConfigError, match="feeds"):
         Deployment.read(path)
+
+
+def test_your_own_feed_is_a_class_in_your_workspace(tmp_path, monkeypatch):
+    monkeypatch.setattr("sys.path", list(sys.path))
+    filings().rows.to_csv(tmp_path / "filings.csv", index=False)
+    (tmp_path / "my_feeds.py").write_text("""
+import pandas as pd
+
+class Filings:
+    freq = "irregular"
+    fields = ("bvps",)
+
+    def __init__(self, path, scale=1.0):
+        self.path, self.scale = path, scale
+
+    def fetch(self, symbols, start, end):
+        rows = pd.read_csv(self.path, parse_dates=["time", "known_at"])
+        return rows.assign(bvps=rows["book"] * self.scale)
+""")
+    mine = {
+        "use": "my_feeds:Filings",
+        "path": "filings.csv",
+        "scale": 2,
+        "fields": {"book": "bvps"},
+    }
+    feeds = {"bars": {"use": "synthetic"}, "quotes": {"use": "synthetic"}, "filings": mine}
+    deployment = Deployment("d", "x:Y", SYMBOLS, feeds=feeds, root=tmp_path)
+    pipes = deployment.build_pipes(json.loads(MODEL.describe()))
+    pipes.load(NOW, NOW)
+    assert pipes.view(NOW)["filings"]["book"].tolist() == [[20, 40, 60]]

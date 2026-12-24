@@ -98,9 +98,13 @@ class Deployment:
     def cal(self) -> Calendar:
         return calendar(self.calendar)
 
-    def build_model(self) -> Model:
+    def _load(self, path: str) -> Any:
+        """Import something of yours: from the workspace, or an installed package."""
         if str(self.root) not in sys.path:
             sys.path.insert(0, str(self.root))
+        return load_object(path)
+
+    def build_model(self) -> Model:
         options = self._paths(self.refit)
         options.pop("keep", None)
         name, use = self.model, options.pop("use", None)
@@ -109,11 +113,11 @@ class Deployment:
                 raise ConfigError("[refit] use: a model exported elsewhere is trained elsewhere")
             folder = self.root / Path(self.model).expanduser()
             name, use = _newest(folder).model, partial(Bundles, folder)
-        model = _make(load_object(name), self._paths(self.params), "params")
+        model = _make(self._load(name), self._paths(self.params), "params")
         if not isinstance(model, Model):
             raise ConfigError(f"{name} is not a strata_harness.Model")
         if use:
-            trainer = _make(load_object(use) if isinstance(use, str) else use, options, "refit")
+            trainer = _make(self._load(use) if isinstance(use, str) else use, options, "refit")
             model.fit = trainer.fit
             model.refit = getattr(trainer, "when", None) or model.refit
             if model.refit is None:
@@ -159,13 +163,13 @@ class Deployment:
 
             build = partial(AlpacaQuotes, calendar=self.calendar)
         else:
-            build = load_object(use or "")
+            build = self._load(use or "")
         return _make(build, options, table)
 
     def _table(self, options: dict) -> Callable[[], pd.DataFrame]:
         options = self._paths(options)
         if use := options.pop("use", None):
-            return partial(load_object(use), **options)
+            return partial(self._load(use), **options)
         return partial(pd.read_parquet, options["path"])
 
     def build_broker(self, now: pd.Timestamp) -> Broker:
@@ -179,7 +183,7 @@ class Deployment:
 
             build = partial(AlpacaBroker, live=live)
         else:
-            build = partial(load_object(use), live=live)
+            build = partial(self._load(use), live=live)
         broker = _make(build, options, "broker")
         if broker.live != live:
             raise ConfigError(f"{self.name}: mode is {self.mode!r} but the broker is not")
