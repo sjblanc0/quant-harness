@@ -1,11 +1,12 @@
 [workspace]
 members = ["python"]
+resolver = "3"  # keep to versions that build with rust-version
 
 [package]
 name = "strata-compile"
 version = "0.1.0"
 edition = "2021"
-rust-version = "1.80"
+rust-version = "1.91"
 description = "Compiler and file format for layered trading models."
 publish = false
 
@@ -19,16 +20,18 @@ path = "src/main.rs"
 [dependencies]
 clap = { version = "4", features = ["derive"] }
 miniz_oxide = "0.8"
+prost = "0.14"  # the version tract uses
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
 sha2 = "0.10"
 toml = "0.8"
+tract-onnx = "0.23"
 
 [profile.test]
 opt-level = 1
 
-[profile.release]
-lto = true
+[profile.test.package."*"]
+opt-level = 2
 
 [lints.rust]
 unsafe_code = "forbid"

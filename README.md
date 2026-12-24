@@ -51,7 +51,8 @@ my-desk/
 
 - [Try the command line and the web page](docs/try-it.md)
 - [Write, test and deploy a model](docs/your-first-model.md)
-- [Run a model trained in another project](docs/strata-models.md)
+- [Compile a model from your research project](docs/compile-a-model.md): LightGBM, PyTorch, linear
+- [Run compiled models](docs/strata-models.md)
 - [Refit models: trainers, versions, rolling back](docs/refitting.md)
 - [Run it for real: paper account, live, servers, trouble](docs/operating.md)
 - [Write a feed: your own data for a Strata model](docs/your-own-feed.md)

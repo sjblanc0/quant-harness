@@ -1,4 +1,4 @@
-//! The Python module `strata`: compile, load and run models.
+//! The compiled half of the Python package `strata`. The other half is in `strata/__init__.py`.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use numpy::{PyArray1, PyReadonlyArray1, PyReadonlyArray2};
 use pyo3::exceptions::{PyOSError, PyValueError};
 use pyo3::prelude::*;
-use strata_core::{Feed, Outcome, Problems};
+use strata_core::{Feed, Network, Outcome, Problems, Shape};
 
 fn refuse(problem: Problems) -> PyErr {
     PyValueError::new_err(problem.to_string())
@@ -134,14 +134,13 @@ impl Table {
     }
 }
 
-/// Compile a recipe (TOML text). `data` maps the names its layers use to LightGBM model text.
+/// Compile a recipe, in TOML or JSON. `data` holds LightGBM text, linear models as JSON or ONNX.
 #[pyfunction]
-#[pyo3(signature = (recipe, *, universe, through, data = BTreeMap::new()))]
 fn build(
     recipe: &str,
     universe: Vec<String>,
     through: &str,
-    data: BTreeMap<String, String>,
+    data: BTreeMap<String, Vec<u8>>,
 ) -> PyResult<Model> {
     strata_core::build(recipe, &data, universe, through).map(Model).map_err(refuse)
 }
@@ -160,11 +159,27 @@ fn from_bytes(bytes: &[u8]) -> PyResult<Model> {
     strata_core::Model::from_bytes(bytes).map(Model).map_err(refuse)
 }
 
-/// Layered trading models as one checked binary file.
+/// Run an ONNX network by itself. `values` is symbols x bars x features, one after another.
+#[pyfunction]
+fn run_network(
+    onnx: &[u8],
+    values: PyReadonlyArray1<f32>,
+    mask: Vec<bool>,
+    history: Option<usize>,
+    features: usize,
+    together: bool,
+) -> PyResult<Vec<f64>> {
+    let shape = Shape { symbols: mask.len(), history, features, together };
+    let network = Network::from_onnx(onnx).map_err(PyValueError::new_err)?;
+    let values = values.as_array().to_vec();
+    network.try_out(shape, &values, &mask).map_err(PyValueError::new_err)
+}
+
 #[pymodule]
-fn strata(m: &Bound<PyModule>) -> PyResult<()> {
+fn _strata(m: &Bound<PyModule>) -> PyResult<()> {
     m.add_class::<Model>()?;
     m.add_function(wrap_pyfunction!(build, m)?)?;
     m.add_function(wrap_pyfunction!(load, m)?)?;
+    m.add_function(wrap_pyfunction!(run_network, m)?)?;
     m.add_function(wrap_pyfunction!(from_bytes, m)?)
 }

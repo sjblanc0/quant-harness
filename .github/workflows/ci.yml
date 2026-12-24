@@ -3,6 +3,9 @@ on:
   push:
     branches: [main]
   pull_request:
+concurrency:  # a newer push replaces the checks of an older one
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 permissions:
   contents: read
 jobs:
@@ -13,12 +16,22 @@ jobs:
         working-directory: strata-compile
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/cache@v4  # the network engine takes minutes to build
+        with:
+          path: |
+            ~/.cargo/registry
+            strata-compile/target
+          key: rust-${{ github.job }}-${{ matrix.python }}-${{ hashFiles('strata-compile/Cargo.lock') }}
       - run: cargo fmt --all --check
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - run: cargo test --locked
       - uses: astral-sh/setup-uv@v5
-      - run: uv run --locked pytest -q
+      - name: Python package, with the libraries that models are trained with
         working-directory: strata-compile/python
+        run: |
+          uv sync --locked
+          uv pip install --torch-backend cpu torch onnx onnxscript lightgbm
+          uv run --no-sync pytest -q -W ignore
   test:
     runs-on: ubuntu-latest
     defaults:
@@ -29,6 +42,12 @@ jobs:
         python: ["3.11", "3.13"]
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/cache@v4  # the network engine takes minutes to build
+        with:
+          path: |
+            ~/.cargo/registry
+            strata-compile/target
+          key: rust-${{ github.job }}-${{ matrix.python }}-${{ hashFiles('strata-compile/Cargo.lock') }}
       - uses: astral-sh/setup-uv@v5
       - run: uv sync --python ${{ matrix.python }}
       - run: uv run ruff check --config pyproject.toml . ../examples ../docs

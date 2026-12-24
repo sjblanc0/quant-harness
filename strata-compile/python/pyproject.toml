@@ -5,6 +5,9 @@ description = "Compile layered trading models into .strata files, and run them."
 requires-python = ">=3.11"
 dependencies = ["numpy>=1.26"]
 
+[project.optional-dependencies]
+torch = ["torch>=2.6", "onnx>=1.17", "onnxscript>=0.3"]  # to build from PyTorch networks
+
 [dependency-groups]
 dev = ["pytest>=8"]
 
@@ -14,3 +17,5 @@ build-backend = "maturin"
 
 [tool.maturin]
 strip = true
+python-source = "python"
+module-name = "strata._strata"

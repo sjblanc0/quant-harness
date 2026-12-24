@@ -7,9 +7,10 @@
 
 use std::collections::BTreeMap;
 
+use crate::data::Data;
 use crate::graph::{Input, Step};
+use crate::network::Runner;
 use crate::recipe::{IfMissing, Per};
-use crate::trees::Forest;
 use crate::{Model, Result};
 
 /// One pipe's data. Rows are bars, oldest first; the last one is the newest that is finished.
@@ -77,7 +78,7 @@ impl Model {
 
         let mut done: Vec<Values> = vec![];
         for step in self.steps() {
-            let values = step.run(&series, &done, &active, self.data());
+            let values = step.run(&series, &done, &active, self)?;
             done.push(values);
         }
         let newest = |values: &Values| values.iter().map(|v| v[0]).collect::<Vec<_>>();
@@ -140,8 +141,8 @@ impl Step {
         series: &BTreeMap<&str, Series>,
         done: &[Values],
         active: &[bool],
-        forests: &BTreeMap<String, Forest>,
-    ) -> Values {
+        model: &Model,
+    ) -> Result<Values> {
         let columns = if self.per == Per::Symbol { active.len() } else { 1 };
         // Only as many values as there are bars, however many the recipe would like.
         let have = |pipe: &String| series[pipe.as_str()].bars.iter().map(Vec::len).max();
@@ -208,7 +209,7 @@ impl Step {
             (0..active.len()).filter(|s| active[*s]).map(|s| (s, first(s, 0))).collect::<Vec<_>>()
         };
 
-        match self.kind.name {
+        Ok(match self.kind.name {
             "return" => {
                 let back = self.settings.lookback();
                 each(&|c, bar| match reaches(c, bar, bar + back) {
@@ -219,6 +220,10 @@ impl Step {
             "log" => each(&|c, bar| first(c, bar).ln()),
             "log1p" => each(&|c, bar| first(c, bar).ln_1p()),
             "ratio" => each(&|c, bar| first(c, bar) / second(c, bar)),
+            "fill" => each(&|c, bar| match first(c, bar) {
+                v if v.is_nan() => self.settings.number("value"),
+                v => v,
+            }),
             "difference" => each(&|c, bar| first(c, bar) - second(c, bar)),
             "spread_bps" => each(&|c, bar| {
                 let (bid, ask) = (first(c, bar), second(c, bar));
@@ -263,7 +268,13 @@ impl Step {
                 vec![vec![mean(&known)]]
             }
             "trees" => {
-                let forests: Vec<_> = self.data.iter().map(|name| &forests[name]).collect();
+                let trained = self.data.iter().map(|name| &model.data()[name]);
+                let forests: Vec<_> = trained
+                    .filter_map(|data| match data {
+                        Data::Trees(forest) => Some(forest),
+                        _ => None,
+                    })
+                    .collect();
                 let mut x = vec![0.0; self.inputs.len()];
                 (0..columns)
                     .map(|c| {
@@ -276,9 +287,63 @@ impl Step {
                     })
                     .collect()
             }
+            "linear" => {
+                let models: Vec<_> = self.data.iter().map(|name| &model.data()[name]).collect();
+                each(&|c, bar| {
+                    let x: Vec<f64> = self.inputs.iter().map(|i| value(i, c, bar)).collect();
+                    let of = |data: &&Data| match data {
+                        Data::Linear(linear) => linear.predict(&x),
+                        _ => f64::NAN,
+                    };
+                    models.iter().map(of).sum::<f64>() / models.len() as f64
+                })
+            }
+            "network" => {
+                let of = |c, i, back| value(&self.inputs[i], c, back);
+                let here = |c| self.per == Per::Market || active[c];
+                self.network(&model.runners()[&self.name], &of, &here)?
+            }
             "long_short" => self.long_short(&taking_part(), active.len()),
             other => unreachable!("{other} has no code"),
+        })
+    }
+
+    /// `value` is by symbol, input and bars back. A symbol takes part with all of its values, or
+    /// not at all.
+    fn network(
+        &self,
+        runners: &[Runner],
+        value: &dyn Fn(usize, usize, usize) -> f64,
+        here: &dyn Fn(usize) -> bool,
+    ) -> Result<Values> {
+        let shape = runners[0].shape();
+        let (symbols, history) = (shape.symbols, shape.history.unwrap_or(1));
+        let mut values: Vec<f32> = Vec::with_capacity(symbols * shape.each());
+        let mut takes_part = Vec::with_capacity(symbols);
+        for symbol in 0..symbols {
+            let start = values.len();
+            for back in (0..history).rev() {
+                values.extend((0..shape.features).map(|i| value(symbol, i, back) as f32));
+            }
+            let whole = values[start..].iter().all(|v| v.is_finite());
+            if !(whole && here(symbol)) {
+                values[start..].fill(0.0);
+            }
+            takes_part.push(whole && here(symbol));
         }
+        let mut sums = vec![0.0; symbols];
+        if takes_part.contains(&true) {
+            for runner in runners {
+                let out = runner.run(&values, &takes_part);
+                let out = out.map_err(|e| format!("layer {:?}: {e}", self.name))?;
+                sums.iter_mut().zip(out).for_each(|(sum, v)| *sum += v);
+            }
+        }
+        let mean = |(sum, here): (f64, bool)| match sum / runners.len() as f64 {
+            v if here && v.is_finite() => vec![v],
+            _ => vec![f64::NAN],
+        };
+        Ok(sums.into_iter().zip(takes_part).map(mean).collect())
     }
 
     fn long_short(&self, scores: &[(usize, f64)], symbols: usize) -> Values {

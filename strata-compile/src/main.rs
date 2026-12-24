@@ -20,7 +20,8 @@ enum Command {
     /// Check a recipe and write it, with its trained data, as one .strata file.
     Build {
         recipe: PathBuf,
-        /// Trained data that a layer names, as LightGBM model text. Repeat for more.
+        /// What a layer was trained to: LightGBM text, a linear model as JSON, or an ONNX network.
+        /// Repeat for more.
         #[arg(long, value_name = "NAME=FILE")]
         data: Vec<String>,
         /// Text file of the symbols it trades.
@@ -61,7 +62,7 @@ fn run(command: Command) -> Result<(), Box<dyn Error>> {
             let mut files = BTreeMap::new();
             for pair in data {
                 let (name, path) = pair.split_once('=').ok_or("--data takes NAME=FILE")?;
-                if files.insert(name.to_string(), read(Path::new(path))?).is_some() {
+                if files.insert(name.to_string(), read_bytes(Path::new(path))?).is_some() {
                     return Err(format!("--data {name} is given twice").into());
                 }
             }
@@ -87,6 +88,10 @@ fn run(command: Command) -> Result<(), Box<dyn Error>> {
         }
     }
     Ok(())
+}
+
+fn read_bytes(path: &Path) -> Result<Vec<u8>, String> {
+    fs::read(path).map_err(|e| format!("{}: {e}", path.display()))
 }
 
 fn read(path: &Path) -> Result<String, String> {
@@ -119,11 +124,7 @@ fn print(model: &Model) {
         println!("          feeds {}", plan.pipes[name].feeds.join(", "));
     }
     println!("layers  {} -> weights", plan.order.join(" -> "));
-    for (name, forest) in model.data() {
-        println!(
-            "data    {name}: {} trees on {} features",
-            forest.trees.len(),
-            forest.features.len()
-        );
+    for (name, data) in model.data() {
+        println!("data    {name}: {}", data.about());
     }
 }

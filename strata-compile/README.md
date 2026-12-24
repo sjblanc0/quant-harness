@@ -13,21 +13,45 @@ alpaca bars      ──>  bars    ──> return, rank ─┐
 alpaca quotes    ──>  quotes  ──> spread ───────┴─> trees ─> book ─> target weights
 ```
 
-## Try it
+## Compile a model
 
-You need [Rust](https://rustup.rs). From this folder:
+From Python, where you train. You need [Rust](https://rustup.rs) to install it:
+
+```sh
+pip install "strata-compile @ git+https://github.com/sjblanc0/strata-harness#subdirectory=strata-compile/python"
+```
+
+```python
+import strata
+
+model = strata.build(recipe, universe=symbols, through="2024-06-28", data={"trees": booster})
+model.save(f"models/day-1/{model.through}.strata")
+```
+
+`data` takes trained LightGBM models and PyTorch modules as they are.
+**[Compile a model](../docs/compile-a-model.md)** goes through it step by step.
+
+There is also a command line, for looking inside files and for trainers in other languages. From this
+folder:
 
 ```sh
 cargo install --path .
+strata show day.strata      # checks the file, then describes it; --json for everything
+strata layers               # the layer types a recipe can use
+
 printf 'AAA BBB CCC' > symbols.txt
 strata build tests/data/day.toml --data trees=tests/data/trees.txt \
   --universe symbols.txt --through 2024-06-28 --out day.strata
-strata show day.strata      # checks the file, then describes it; --json for everything
-strata layers               # the layer types a recipe can use
 ```
 
-A recipe is a TOML file. It starts with a name and when to decide, followed by the pipes and layers
-described below:
+`--data` takes LightGBM's text format, an ONNX network, or a linear model as JSON:
+`{"features": ["r5"], "weights": [2.0], "offset": 0.1}`, optionally with `mean`, `scale` and
+`"sigmoid": true`.
+
+## The recipe
+
+It starts with a name and when to decide, followed by the pipes and layers described below. It is
+shown here as TOML; in Python it can also be a dictionary with the same names:
 
 ```toml
 name = "day-1"
@@ -96,6 +120,7 @@ weights = "book"
 | `return` | change over a number of bars, as a fraction | `bars`, `within` |
 | `log`, `log1p` | logarithm of the value, or of 1 + the value | |
 | `ratio`, `difference` | the first input divided by the second, or minus it | |
+| `fill` | the value, or `value` where it is missing | `value` |
 | `spread_bps` | bid-ask spread, from a pipe with `bid` and `ask` | |
 | `rolling_sum`, `rolling_mean`, `rolling_std` | over the newest bars | `window`, `min_bars`, `within` |
 | `session_sum` | sum of a pipe's field since the session opened | |
@@ -104,10 +129,15 @@ weights = "book"
 | `rank` | place among the symbols, from -1 to 1 | |
 | `market_mean` | mean over the symbols | |
 | `trees` | prediction of LightGBM trees; several models are averaged | `data` |
+| `linear` | weighted sum, optionally as a probability; several models are averaged | `data` |
+| `network` | output of a neural network; several are averaged | `data`, `history`, `symbols` |
 | `long_short` | weights: long the top share of symbols, short the bottom | `fraction`, `min_symbols` |
 
 - `within = "session"` keeps a layer from looking back past the session's open.
 - `min_bars` lets a window start with fewer bars than `window`, which is otherwise the least.
+- `history` is the number of bars a network sees, the newest included. All of its inputs must then
+  come from the same pipe. `symbols = "together"` shows it all symbols at once.
+  [More on networks](../docs/compile-a-model.md#pytorch-networks).
 - `min_symbols` holds nothing when fewer symbols have a score.
 
 Trees may be binary, ranking or plain regression models with
@@ -157,18 +187,10 @@ newest bar has not arrived, its values are missing: an older bar never takes its
 
 ## Running a model
 
-To trade a model, [deploy it](../docs/strata-models.md). To run one yourself, from Python with Rust
-installed:
-
-```sh
-pip install "git+https://github.com/sjblanc0/strata-harness#subdirectory=strata-compile/python"
-```
+To trade a model, [deploy it](../docs/strata-models.md). To run one yourself:
 
 ```python
 import strata
-
-model = strata.build(recipe, universe=["AAA", "BBB"], through="2024-06-28", data={"trees": text})
-model.save("day.strata")
 
 model = strata.load("day.strata")
 weights = model.run(
@@ -209,4 +231,4 @@ bytes, and no byte can change without the file being refused. Reading a file rep
 compiler made, so a file that could not have been compiled cannot be loaded either.
 
 A `.strata` file holds no executable code, and it is not encrypted: whoever has it can get
-the recipe out with `strata show`. Keep files of private models private.
+the recipe out with `strata show`, and the trained numbers with some effort. Keep files of private models private.
