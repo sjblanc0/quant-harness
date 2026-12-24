@@ -1,0 +1,27 @@
+name = "day-1"
+decide = "every 30m from open+6m"
+
+[pipes.bars]
+fields = ["close", "volume"]
+per = "symbol"
+every = "1m"
+
+[pipes.quotes]
+fields = ["bid", "ask"]
+per = "symbol"
+every = "1m"
+max_age = "2m"
+if_missing = "skip_symbol"
+
+[layers]
+r5     = { type = "return", of = "bars.close", bars = 5 }
+r30    = { type = "return", of = "bars.close", bars = 30 }
+wild   = { type = "rolling_std", of = "r5", window = 20 }
+volume = { type = "log1p", of = "bars.volume" }
+rank5  = { type = "rank", of = "r5" }
+spread = { type = "spread_bps", of = "quotes" }
+score  = { type = "trees", of = ["r5", "r30", "wild", "volume", "rank5", "spread"], data = "trees" }
+book   = { type = "long_short", of = "score", fraction = 0.2 }
+
+[output]
+weights = "book"

@@ -1,0 +1,132 @@
+use std::collections::BTreeMap;
+use std::error::Error;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+use clap::{Parser, Subcommand};
+use strata::{IfMissing, Model, Per};
+
+/// Compile layered trading models, and look inside them.
+#[derive(Parser)]
+#[command(version)]
+struct Cli {
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Check a recipe and write it, with its trained data, as one .strata file.
+    Build {
+        recipe: PathBuf,
+        /// Trained data that a layer names, as LightGBM model text. Repeat for more.
+        #[arg(long, value_name = "NAME=FILE")]
+        data: Vec<String>,
+        /// Text file of the symbols it trades.
+        #[arg(long)]
+        universe: PathBuf,
+        /// Last day of data it was trained on, YYYY-MM-DD.
+        #[arg(long)]
+        through: String,
+        #[arg(long)]
+        out: PathBuf,
+    },
+    /// List the layer types a recipe can use.
+    Layers,
+    /// Check a .strata file and describe it.
+    Show {
+        file: PathBuf,
+        /// Print the whole description.
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+fn main() -> ExitCode {
+    match run(Cli::parse().command) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(problem) => {
+            for line in problem.to_string().lines() {
+                eprintln!("error: {line}");
+            }
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run(command: Command) -> Result<(), Box<dyn Error>> {
+    match command {
+        Command::Build { recipe, data, universe, through, out } => {
+            let mut files = BTreeMap::new();
+            for pair in data {
+                let (name, path) = pair.split_once('=').ok_or("--data takes NAME=FILE")?;
+                if files.insert(name.to_string(), read(Path::new(path))?).is_some() {
+                    return Err(format!("--data {name} is given twice").into());
+                }
+            }
+            let symbols = read(&universe)?.split_whitespace().map(String::from).collect();
+            let model = strata::build(&read(&recipe)?, &files, symbols, &through)?;
+            write(&out, &model.to_bytes())?;
+            print(&model);
+            println!("wrote   {}", out.display());
+        }
+        Command::Layers => {
+            for (name, about) in strata::layer_types() {
+                println!("{name:<14}{about}");
+            }
+        }
+        Command::Show { file, json } => {
+            let bytes = fs::read(&file).map_err(|e| format!("{}: {e}", file.display()))?;
+            let model = Model::from_bytes(&bytes)?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&model.to_json())?);
+            } else {
+                print(&model);
+            }
+        }
+    }
+    Ok(())
+}
+
+fn read(path: &Path) -> Result<String, String> {
+    fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// In one step, so nobody ever reads half a model.
+fn write(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    let part = path.with_extension(format!("{}.part", std::process::id()));
+    let done = fs::write(&part, bytes).and_then(|()| fs::rename(&part, path));
+    done.map_err(|e| {
+        let _ = fs::remove_file(&part);
+        format!("{}: {e}", path.display())
+    })
+}
+
+fn print(model: &Model) {
+    let (recipe, plan) = (model.recipe(), model.plan());
+    let count = model.universe().len();
+    println!("{}, trained through {}, {count} symbols", recipe.name, model.through());
+    println!("decides {}", recipe.decide);
+    for (name, pipe) in &recipe.pipes {
+        let missing = match pipe.if_missing {
+            IfMissing::Wait => "wait",
+            IfMissing::SkipSymbol => "skip the symbol",
+            IfMissing::SkipDecision => "skip the decision",
+            IfMissing::Blank => "leave it blank",
+        };
+        let per = if pipe.per == Per::Symbol { "per symbol" } else { "for the market" };
+        let age = pipe.max_age.as_ref().map_or(String::new(), |a| format!(" or older than {a}"));
+        println!("pipe    {name}: {} {per}, {}", pipe.fields.join(", "), pipe.every);
+        println!("          needs {} bars; if missing{age}: {missing}", plan.pipes[name].bars);
+        println!("          feeds {}", plan.pipes[name].feeds.join(", "));
+    }
+    println!("layers  {} -> weights", plan.order.join(" -> "));
+    for (name, forest) in model.data() {
+        println!(
+            "data    {name}: {} trees on {} features",
+            forest.trees.len(),
+            forest.features.len()
+        );
+    }
+}
