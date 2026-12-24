@@ -74,7 +74,7 @@ wait for it, or download the result. Backtests call the same trainer on the same
 2. A decision due soon after waits for it, for up to `grace` (10 minutes unless you change it).
 3. If training takes longer, the decision goes ahead with the current model. The new one takes over
    when it is ready. Training never costs you a decision.
-4. If training fails, the current model stays in charge and the failure is in `harness log`.
+4. If training fails, the current model stays in charge and the failure is in `strata log`.
 
 A backtest assumes that the new model is ready at once. If yours trains for an hour, schedule
 `refit` that much earlier than the decision that should use it, so that both tell the same story.
@@ -94,14 +94,14 @@ A new deployment trains once when it first starts, and does not trade before tha
 ## Old models
 
 ```sh
-harness models NAME        # every version kept, and which is in charge
-harness rollback NAME      # go back to the one before (or --to VERSION)
-harness refit NAME         # train now, outside the schedule
+strata versions NAME      # every version kept, and which is in charge
+strata rollback NAME      # go back to the one before (or --to VERSION)
+strata refit NAME         # train now, outside the schedule
 ```
 
 A rollback takes effect at the next decision and lasts until a refit brings a model
 that differs from the newest one. Raise `keep` for a
-longer history. Models are stored in `.harness/harness.db`, so many large ones make it grow.
+longer history. Models are stored in `strata.db`, so many large ones make it grow.
 
 ## Several layers with their own schedules
 

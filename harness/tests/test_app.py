@@ -47,7 +47,7 @@ def test_a_new_workspace_backtests_and_reports(ws):
     )
     assert "2023" in said.output and "Total" in said.output
     assert "example" in harness("status", "-w", ws.root).output
-    assert ".harness/" in (ws.root / ".gitignore").read_text()
+    assert ".strata/" in (ws.root / ".gitignore").read_text()
 
 
 def write(ws, name, text):
@@ -154,7 +154,7 @@ def test_web_api_is_local_and_read_only(ws):
             return response.read()
 
     try:
-        assert b"<title>Harness" in get("/") and get("/d/example") == get("/")
+        assert b"<title>Strata" in get("/") and get("/d/example") == get("/")
         assert json.loads(get("/api/overview"))["deployments"][0]["name"] == "example"
         series = json.loads(get("/api/deployment?name=example"))["series"]["backtest"]
         assert series["metrics"]["days"] == 124 and len(series["breakdowns"]["month"]) == 6

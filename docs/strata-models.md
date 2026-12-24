@@ -19,8 +19,10 @@ pip install "strata-harness[strata] @ git+https://github.com/sjblanc0/strata-har
 
 ## 1. Export each trained version
 
-[Compile a model](compile-a-model.md) shows how, from training to a saved file. Each file is named
-after the last day of data that the model was trained on:
+[Compile a model](compile-a-model.md) shows how, from training to a saved file. If the newest version
+is all you need, [install it](installing.md#install-a-model) and skip to the next step. To backtest
+across refits, keep a folder with every version, each named after the last day of data it was trained
+on:
 
 ```
 my-desk/models/day-1/
@@ -48,12 +50,15 @@ keep = 5
 
 A pipe without a feed reads from `[data]` if that has its fields. Anything else needs a
 [feed](your-own-feed.md). A new deployment whose feeds do not fit its newest model does not start, and the
-message says which layers are affected. `model` can also be a single `.strata` file.
+message says which layers are affected.
 
-Then use it like any other deployment: `harness backtest day-1`, `harness up`. To see what a file
-holds, run `harness show models/day-1`.
+`model` can also be a single `.strata` file, or just the name of an
+[installed model](installing.md#install-a-model).
 
-To see why it traded, use [`harness replay`](operating.md#why-did-it-trade-that).
+Then use it like any other deployment: `strata backtest day-1`, `strata up`. To see what a file
+holds, run `strata show models/day-1`.
+
+To see why it traded, use [`strata replay`](operating.md#why-did-it-trade-that).
 
 ## When data is late
 
@@ -67,7 +72,7 @@ ended has not arrived or, for irregular data, that there is no value younger tha
 | `skip_decision` | does not trade | does not trade |
 | `blank` | the layers get a missing value | the layers get missing values |
 
-- **Does not trade** leaves the portfolio as it is. `harness log` says why.
+- **Does not trade** leaves the portfolio as it is. `strata log` says why.
 - **Goes ahead without them** gives those symbols no weight, so a position in one of them is closed.
   Use `skip_decision` if a gap in one symbol should not cause trades.
 - A backtest cannot wait: where live trading would, it does not trade.
@@ -75,7 +80,7 @@ ended has not arrived or, for irregular data, that there is no value younger tha
 ## New versions
 
 Copy a new file into the folder and it takes charge at the next look. Everything in
-[refitting.md](refitting.md) applies: `keep` older versions stay, and `harness models`, `rollback` and
+[refitting.md](refitting.md) applies: `keep` older versions stay, and `strata versions`, `rollback` and
 `refit` work.
 
 - **A version that is damaged or does not fit the feeds** is refused, and the current model stays,

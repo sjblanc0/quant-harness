@@ -1,11 +1,14 @@
+//! The command line: `stratac`, and `strata compile` in the harness.
+
 use std::collections::BTreeMap;
 use std::error::Error;
+use std::fmt::Write;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::ExitCode;
 
-use clap::{Parser, Subcommand};
-use strata::{IfMissing, Model, Per, Widths};
+use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
+
+use crate::{IfMissing, Model, Per, Widths};
 
 /// Compile layered trading models, and look inside them.
 #[derive(Parser)]
@@ -18,7 +21,7 @@ struct Cli {
 #[derive(Subcommand)]
 enum Command {
     /// Check a recipe and write it, with its trained data, as one .strata file.
-    Build {
+    Compile {
         recipe: PathBuf,
         /// What a layer was trained to: LightGBM text, a linear model as JSON, or an ONNX network.
         /// Repeat for more.
@@ -34,8 +37,9 @@ enum Command {
         /// Without it they keep what the recipe says, or 64.
         #[arg(long, value_name = "[LAYER=]BITS")]
         width: Vec<String>,
-        #[arg(long)]
-        out: PathBuf,
+        /// Where to write it; NAME.strata here by default, with the recipe's name.
+        #[arg(short, long)]
+        out: Option<PathBuf>,
     },
     /// List the layer types a recipe can use.
     Layers,
@@ -48,21 +52,38 @@ enum Command {
     },
 }
 
-fn main() -> ExitCode {
-    match run(Cli::parse().command) {
-        Ok(()) => ExitCode::SUCCESS,
+/// What a command said, and its exit code. Anything but zero is trouble, meant for stderr.
+pub struct Said {
+    pub text: String,
+    pub code: u8,
+}
+
+/// Run one command. `name` is what the program is called, and `args` is what follows it.
+pub fn cli(name: &'static str, args: &[String]) -> Said {
+    let whole = [name.to_string()].into_iter().chain(args.iter().cloned());
+    let matches = Cli::command().name(name).bin_name(name).try_get_matches_from(whole);
+    let parsed = matches.and_then(|found| Cli::from_arg_matches(&found));
+    let done = match parsed {
+        Ok(cli) => run(cli.command),
+        Err(usage) => {
+            let code = u8::try_from(usage.exit_code()).unwrap_or(2);
+            return Said { text: usage.render().to_string(), code };
+        }
+    };
+    match done {
+        Ok(text) => Said { text, code: 0 },
         Err(problem) => {
-            for line in problem.to_string().lines() {
-                eprintln!("error: {line}");
-            }
-            ExitCode::FAILURE
+            let lines = problem.to_string();
+            let text = lines.lines().map(|line| format!("error: {line}\n")).collect();
+            Said { text, code: 1 }
         }
     }
 }
 
-fn run(command: Command) -> Result<(), Box<dyn Error>> {
+fn run(command: Command) -> Result<String, Box<dyn Error>> {
+    let mut said = String::new();
     match command {
-        Command::Build { recipe, data, universe, through, width, out } => {
+        Command::Compile { recipe, data, universe, through, width, out } => {
             let mut files = BTreeMap::new();
             for pair in data {
                 let (name, path) = pair.split_once('=').ok_or("--data takes NAME=FILE")?;
@@ -73,27 +94,33 @@ fn run(command: Command) -> Result<(), Box<dyn Error>> {
             let symbols = read(&universe)?.split_whitespace().map(String::from).collect();
             let widths = read_widths(&width)?;
             let recipe = read(&recipe)?;
-            let model = strata::build_with(&recipe, &files, symbols, &through, &widths)?;
-            strata::write(&out, &model.to_bytes())?;
-            print(&model);
-            println!("wrote   {}", out.display());
+            let model = crate::build_with(&recipe, &files, symbols, &through, &widths)?;
+            let name = &model.recipe().name;
+            let out = match out {
+                Some(out) => out,
+                None if name.contains(['/', '\\']) => return Err("say where with --out".into()),
+                None => format!("{name}.strata").into(),
+            };
+            crate::write(&out, &model.to_bytes())?;
+            said = summary(&model);
+            writeln!(said, "wrote   {}", out.display())?;
         }
         Command::Layers => {
-            for (name, about) in strata::layer_types() {
-                println!("{name:<20}{about}");
+            for (name, about) in crate::layer_types() {
+                writeln!(said, "{name:<20}{about}")?;
             }
         }
         Command::Show { file, json } => {
             let bytes = fs::read(&file).map_err(|e| format!("{}: {e}", file.display()))?;
             let model = Model::from_bytes(&bytes)?;
             if json {
-                println!("{}", serde_json::to_string_pretty(&model.to_json())?);
+                writeln!(said, "{}", serde_json::to_string_pretty(&model.to_json())?)?;
             } else {
-                print(&model);
+                said = summary(&model);
             }
         }
     }
-    Ok(())
+    Ok(said)
 }
 
 fn read_widths(given: &[String]) -> Result<Widths, String> {
@@ -123,12 +150,18 @@ fn read(path: &Path) -> Result<String, String> {
     fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))
 }
 
-fn print(model: &Model) {
+/// What a model needs and does, in a few lines.
+pub fn summary(model: &Model) -> String {
+    let mut said = String::new();
+    let mut line = |text: String| {
+        said.push_str(&text);
+        said.push('\n');
+    };
     let (recipe, plan) = (model.recipe(), model.plan());
     let count = model.universe().len();
-    println!("{}, trained through {}, {count} symbols", recipe.name, model.through());
+    line(format!("{}, trained through {}, {count} symbols", recipe.name, model.through()));
     let flat = recipe.flat_from.as_ref().map_or(String::new(), |f| format!(", flat from {f}"));
-    println!("decides {}{flat}", recipe.decide);
+    line(format!("decides {}{flat}", recipe.decide));
     for (name, pipe) in &recipe.pipes {
         let missing = match pipe.if_missing {
             IfMissing::Wait => "wait",
@@ -138,18 +171,19 @@ fn print(model: &Model) {
         };
         let per = if pipe.per == Per::Symbol { "per symbol" } else { "for the market" };
         let age = pipe.max_age.as_ref().map_or(String::new(), |a| format!(" or older than {a}"));
-        println!("pipe    {name}: {} {per}, {}", pipe.fields.join(", "), pipe.every);
+        line(format!("pipe    {name}: {} {per}, {}", pipe.fields.join(", "), pipe.every));
         let needs = match plan.pipes[name].sessions {
             None => String::new(),
             Some(0) => ", and all of the session".into(),
             Some(n) => format!(", and all of the session and the {n} before"),
         };
-        println!("          needs {} bars{needs}", plan.pipes[name].bars);
-        println!("          if missing{age}: {missing}");
-        println!("          feeds {}", plan.pipes[name].feeds.join(", "));
+        line(format!("          needs {} bars{needs}", plan.pipes[name].bars));
+        line(format!("          if missing{age}: {missing}"));
+        line(format!("          feeds {}", plan.pipes[name].feeds.join(", ")));
     }
-    println!("layers  {} -> weights", plan.order.join(" -> "));
+    line(format!("layers  {} -> weights", plan.order.join(" -> ")));
     for (name, data) in model.data() {
-        println!("data    {name}: {}", data.about());
+        line(format!("data    {name}: {}", data.about()));
     }
+    said
 }

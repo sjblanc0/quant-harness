@@ -11,10 +11,10 @@ import tomllib
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from ._strata import Model, from_bytes, load
+from ._strata import Model, cli, from_bytes, load
 from ._strata import build as _build
 
-__all__ = ["Model", "build", "from_bytes", "linear", "load"]
+__all__ = ["Model", "build", "cli", "from_bytes", "linear", "load"]
 
 
 def build(

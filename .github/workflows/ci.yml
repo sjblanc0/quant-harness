@@ -13,21 +13,21 @@ jobs:
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: strata-compile
+        working-directory: compile
     steps:
       - uses: actions/checkout@v4
       - uses: actions/cache@v4  # the network engine takes minutes to build
         with:
           path: |
             ~/.cargo/registry
-            strata-compile/target
-          key: rust-${{ github.job }}-${{ matrix.python }}-${{ hashFiles('strata-compile/Cargo.lock') }}
+            compile/target
+          key: rust-${{ github.job }}-${{ matrix.python }}-${{ hashFiles('compile/Cargo.lock') }}
       - run: cargo fmt --all --check
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - run: cargo test --locked
       - uses: astral-sh/setup-uv@v5
       - name: Python package, with the libraries that models are trained with
-        working-directory: strata-compile/python
+        working-directory: compile/python
         run: |
           uv sync --locked
           uv pip install --torch-backend cpu torch onnx onnxscript lightgbm
@@ -46,10 +46,10 @@ jobs:
         with:
           path: |
             ~/.cargo/registry
-            strata-compile/target
-          key: rust-${{ github.job }}-${{ matrix.python }}-${{ hashFiles('strata-compile/Cargo.lock') }}
+            compile/target
+          key: rust-${{ github.job }}-${{ matrix.python }}-${{ hashFiles('compile/Cargo.lock') }}
       - uses: astral-sh/setup-uv@v5
       - run: uv sync --python ${{ matrix.python }}
       - run: uv run ruff check --config pyproject.toml . ../examples ../docs
-      - run: uv run ruff format --check --config pyproject.toml . ../examples ../docs ../strata-compile
+      - run: uv run ruff format --check --config pyproject.toml . ../examples ../docs ../compile
       - run: uv run pytest -q

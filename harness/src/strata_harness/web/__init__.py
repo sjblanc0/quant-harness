@@ -28,7 +28,7 @@ def _points(equity: pd.Series) -> dict:
 
 
 def summary(d: Deployment, store: Store) -> dict:
-    """One line of the overview. ``harness status`` prints the same thing."""
+    """One line of the overview. ``strata status`` prints the same thing."""
     equity = store.equity(d.key)
     returns = daily_returns(equity, d.cal)
     today = pd.Timestamp.now(d.cal.tz).tz_localize(None).normalize()
@@ -61,7 +61,7 @@ def summary(d: Deployment, store: Store) -> dict:
 def overview(ws: Workspace) -> dict:
     store = ws.store()
     items = [{**summary(d, store), "curve": _points(store.equity(d.key))} for d in ws.deployments()]
-    return {"workspace": ws.root.name, "running": bool(running_pid(ws)), "deployments": items}
+    return {"workspace": ws.name, "running": bool(running_pid(ws)), "deployments": items}
 
 
 def detail(ws: Workspace, name: str) -> dict:

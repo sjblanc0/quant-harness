@@ -15,9 +15,11 @@ from typing import Any
 
 import pandas as pd
 
+from . import installed, places, settings
 from .broker import Broker, Costs, SimBroker
 from .data import Market, Parquet, Synthetic
 from .engine import Engine, Limits
+from .errors import ConfigError
 from .exported import SUFFIX, Exported, Versions
 from .feeds import IRREGULAR, PORTFOLIO, Connection, FeedError, Pipes, misfits
 from .model import Model
@@ -27,10 +29,6 @@ from .store import Store
 log = logging.getLogger("strata_harness")
 MODES = ("paper", "live")
 BUILT_IN = ("synthetic", "parquet", "alpaca", "alpaca-quotes")
-
-
-class ConfigError(Exception):
-    pass
 
 
 def load_object(path: str) -> Any:
@@ -47,7 +45,7 @@ def load_object(path: str) -> Any:
 @dataclass
 class Deployment:
     name: str
-    model: str  # "module:Class", or a folder of .strata files, or one such file
+    model: str  # "module:Class", an installed model, or a path: a .strata file or folder of them
     symbols: list[str]  # in the file: a list, or the path of a text file
     mode: str = "paper"
     calendar: str = "XNYS"
@@ -61,11 +59,11 @@ class Deployment:
     limits: dict = field(default_factory=dict)
     tables: dict = field(default_factory=dict)
     refit: dict = field(default_factory=dict)  # keep, and optionally use: a trainer
-    record: int = 200  # how many decisions of a Strata model to keep for `harness replay`
+    record: int = 200  # how many decisions of a Strata model to keep for `strata replay`
     root: Path = Path(".")
 
     @classmethod
-    def read(cls, path: Path) -> Deployment:
+    def read(cls, path: Path, defaults: dict | None = None) -> Deployment:
         try:
             raw = tomllib.loads(path.read_text())
         except (OSError, tomllib.TOMLDecodeError) as problem:
@@ -75,10 +73,13 @@ class Deployment:
             raise ConfigError(f"{path}: unknown settings {unknown}")
         folder = path.resolve().parent
         root = folder.parent if folder.name == "deployments" else folder
+        if defaults is None:
+            defaults = settings.read(root)["defaults"]
+        raw = settings.merge(defaults, raw)
         exported, unreadable = not _is_class(raw.get("model", ":")), False
         if exported and "symbols" not in raw:
             try:
-                raw["symbols"] = _sound(root / Path(raw["model"]).expanduser()).universe
+                raw["symbols"] = _sound(_model_path(raw["model"], root)).universe
             except ConfigError:  # it cannot start, but can still be looked at and halted
                 unreadable, raw["symbols"] = True, []
         if missing := sorted({"model", "symbols"} - set(raw)):
@@ -122,7 +123,7 @@ class Deployment:
                 raise ConfigError("[refit] use: a model exported elsewhere is trained elsewhere")
             if self.params:
                 raise ConfigError(f"[params] are for Python models: a {SUFFIX} file has its own")
-            path = self.root / Path(self.model).expanduser()
+            path = _model_path(self.model, self.root)
             connect = partial(self.build_pipes, made={})
             model = Exported(connect, self.symbols, self.cal, _sound(path))
             trainer = _make(partial(Versions, path), options, "refit")
@@ -245,7 +246,7 @@ class Deployment:
         """Fail before anything starts if the newest model's pipes and the feeds do not match."""
         if isinstance(model, Exported):
             try:
-                model.load(Versions(self.root / Path(self.model).expanduser()).newest()[0])
+                model.load(Versions(_model_path(self.model, self.root)).newest()[0])
             except (OSError, ValueError) as problem:
                 raise ConfigError(str(problem)) from problem
 
@@ -279,7 +280,15 @@ def _is_class(model: str) -> bool:
     return ":" in model
 
 
-def _newest(path: Path) -> Any:
+def _model_path(model: str, root: Path) -> Path:
+    if installed.is_name(model) and not (root / model).exists():
+        return installed.find(model, root)
+    return root / Path(model).expanduser()
+
+
+def newest(model: str, root: Path) -> Any:
+    """What is in a .strata file, a folder of them, or an installed model."""
+    path = _model_path(model, root)
     return _find(lambda: Versions(path).newest()[1])
 
 
@@ -302,28 +311,43 @@ def _make(build: Callable, options: dict, table: str) -> Any:
 
 
 class Workspace:
-    """A private folder: ``deployments/*.toml``, your models, and state in ``.harness/``."""
+    """A folder with ``deployments/*.toml`` and ``models/``. `places` says where its records are."""
 
     def __init__(self, root: Path | str = "."):
         self.root = Path(root).resolve()
-        self.state = self.root / ".harness"
+        self.state = places.state(self.root)
+
+    @property
+    def name(self) -> str:
+        return "system" if places.is_system(self.root) else self.root.name
+
+    def make_state(self) -> Path:
+        """Records tell what is held, so only their owner may read them."""
+        self.state.mkdir(mode=0o700, parents=True, exist_ok=True)
+        return self.state
 
     def store(self) -> Store:
-        return Store(self.state / "harness.db")
+        return Store(self.make_state() / "strata.db")
 
     def deployments(self) -> list[Deployment]:
-        found = [Deployment.read(p) for p in sorted((self.root / "deployments").glob("*.toml"))]
+        defaults = settings.read(self.root)["defaults"]
+        files = sorted((self.root / "deployments").glob("*.toml"))
+        found = [Deployment.read(path, defaults) for path in files]
         names = [d.name for d in found]
         if repeated := sorted({n for n in names if names.count(n) > 1}):
             raise ConfigError(f"two deployments are called {repeated}")
         return found
 
-    def deployment(self, name: str) -> Deployment:
-        """One of them, even if another one's file is broken: halting must always work."""
+    def deployment(self, name: str, anyhow: bool = False) -> Deployment:
+        """One of them, even if another one's file is broken.
+
+        ``anyhow`` passes over trouble in config.toml as well: halting must always work.
+        """
+        defaults = {} if anyhow else settings.read(self.root)["defaults"]
         found, broken = [], None
         for path in sorted((self.root / "deployments").glob("*.toml")):
             try:
-                found.append(Deployment.read(path))
+                found.append(Deployment.read(path, defaults))
             except ConfigError as problem:
                 broken = broken or problem
         named = [d for d in found if d.name == name]

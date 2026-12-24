@@ -46,8 +46,8 @@ To run a variant, copy the file and change `[params]`. The file's name is the de
 ## 3. Backtest, then paper trade
 
 ```sh
-harness backtest momentum --start 2018-01-01
-harness up -d
+strata backtest momentum --start 2018-01-01
+strata up -d
 ```
 
 The synthetic prices contain patterns that are easy to learn, so good results on them mean nothing.

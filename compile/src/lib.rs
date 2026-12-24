@@ -5,6 +5,7 @@
 //! makes, so a file that could not have been compiled cannot be loaded either.
 
 mod bytes;
+mod cli;
 mod data;
 mod file;
 mod formula;
@@ -20,6 +21,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::{fmt, fs, process};
 
+pub use cli::{cli, summary, Said};
 pub use data::{Data, Linear};
 pub use file::{Model, FORMAT};
 pub use graph::{PipePlan, Plan};

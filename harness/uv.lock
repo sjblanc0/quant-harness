@@ -656,7 +656,7 @@ wheels = [
 [[package]]
 name = "strata-compile"
 version = "0.1.0"
-source = { directory = "../strata-compile/python" }
+source = { directory = "../compile/python" }
 dependencies = [
     { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
     { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
@@ -705,7 +705,7 @@ requires-dist = [
     { name = "numpy", specifier = ">=1.26" },
     { name = "pandas", specifier = ">=2.2" },
     { name = "pyarrow", specifier = ">=15" },
-    { name = "strata-compile", marker = "extra == 'strata'", directory = "../strata-compile/python" },
+    { name = "strata-compile", marker = "extra == 'strata'", directory = "../compile/python" },
     { name = "typer", specifier = ">=0.12" },
 ]
 provides-extras = ["strata"]
@@ -714,7 +714,7 @@ provides-extras = ["strata"]
 dev = [
     { name = "pytest", specifier = ">=8" },
     { name = "ruff", specifier = ">=0.6" },
-    { name = "strata-compile", directory = "../strata-compile/python" },
+    { name = "strata-compile", directory = "../compile/python" },
 ]
 
 [[package]]

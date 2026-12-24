@@ -19,7 +19,7 @@ and bars outside the regular session are dropped for you. Intraday bars should s
 
 ## A feed
 
-A feed delivers the values of one pipe of a [Strata model](../strata-compile/README.md). Any data
+A feed delivers the values of one pipe of a [Strata model](../compile/README.md). Any data
 source above is a feed too, once it has `fields`.
 
 Your own is a class with `freq`, `fields` and `fetch`: see [Write a feed](your-own-feed.md).
