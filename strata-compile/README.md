@@ -58,9 +58,11 @@ if_missing = "skip_symbol"
 fields = ["book_value"]
 per = "symbol"
 every = "irregular"         # arrives when it arrives; the newest known value is used
-max_age = "120D"
+max_age = "200D"
 if_missing = "blank"
 ```
+
+`max_age` counts from the moment a value describes, not from when it came in.
 
 | `if_missing` | When a value is absent, or older than `max_age` |
 |---|---|
@@ -123,9 +125,10 @@ market), or layers depend on each other in a circle. It reports every mistake it
 Pipes may run at different speeds. At each decision, a layer sees the newest value of every pipe
 that was *known* by then.
 
-## Feeds: where the data comes from (*planned*)
+## Feeds: where the data comes from
 
-The deployment connects one feed to each pipe, by name:
+The deployment connects one feed to each pipe, by name. The feeds work today; running a Strata model
+in a deployment is *planned*, so these settings are refused until then.
 
 ```toml
 model = "models/alpha-1"
@@ -141,15 +144,16 @@ use = "my_feeds:Filings"            # your own connector
 fields = { book_value = "bvps" }    # the feed's name for the field, if it differs
 ```
 
-Before it starts, the harness compares every pipe with its feed: is there one, does it have the
-fields, is it at least as frequent, does it reach far enough back? If not, the deployment does not
-start, and the message names the pipe and the layers that need it.
+The harness compares every pipe with its feed: is there one, does it have the fields, is it per
+symbol or for the market as the pipe asks, and does it have bars of the same length? If not, the
+message names the pipe and the layers that need it. A feed that does not reach back far enough is
+refused as soon as it is read.
 
-A feed returns rows of `symbol` (empty for `per = "market"`), `time` (what the value describes),
-`known_at` (when it could first have been used) and the fields. It answers for the past and for now
-in the same shape, so a backtest and live trading run the same model on the same kind of data.
+A model sees only what was known at the time of a decision, in a backtest as in live trading. If the
+newest bar has not arrived, its values are missing: an older bar never takes its place.
 
-Several pipes can share one connector, and several deployments can share one feed.
+[Extending the harness](../docs/extending.md#a-feed) lists the built-in feeds and shows how to write
+your own.
 
 ## Running a model
 

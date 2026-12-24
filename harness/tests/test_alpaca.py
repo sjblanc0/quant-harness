@@ -9,7 +9,7 @@ import pandas as pd
 import pytest
 
 from strata_harness import Calendar, Market, Order, OrderRejected
-from strata_harness.alpaca import AlpacaBroker, AlpacaData, AlpacaError
+from strata_harness.alpaca import AlpacaBroker, AlpacaData, AlpacaError, AlpacaQuotes
 
 NOW = pd.Timestamp("2024-06-03 20:05Z")
 
@@ -17,7 +17,7 @@ NOW = pd.Timestamp("2024-06-03 20:05Z")
 class FakeAlpaca:
     def __init__(self):
         self.orders, self.fills, self.positions, self.requests = {}, [], {}, []
-        self.fail_next = 0
+        self.fail_next, self.quotes = 0, {}
         fake = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -79,6 +79,12 @@ class FakeAlpaca:
                 "bars": {symbol: [{"t": t, **bar} for t in times]},
                 "next_page_token": more,
             }
+        if path == "/v2/stocks/quotes":
+            start, end = pd.Timestamp(query["start"]), pd.Timestamp(query["end"])
+            found = [q for q in self.quotes.get(query["symbols"], []) if start <= q[0] <= end]
+            found = sorted(found, reverse=query["sort"] == "desc")[: int(query["limit"])]
+            rows = [{"t": t.isoformat(), "bp": bid, "ap": ask} for t, bid, ask in found]
+            return 200, {"quotes": {query["symbols"]: rows} if rows else {}}
         return 404, {"message": path}
 
     def fill(self, side, qty, symbol="SPY"):
@@ -171,3 +177,23 @@ def test_bars_are_paged_and_cut_to_the_regular_session(fake):
     assert fake.requests[0][2]["timeframe"] == "5Min"
     with pytest.raises(ValueError, match="30m"):
         AlpacaData("1h", url=fake.url)
+
+
+def test_quotes_are_the_ones_standing_when_a_bar_ends(fake):
+    def at(clock):
+        return pd.Timestamp(f"2024-06-03 {clock}", tz="UTC")
+
+    fake.quotes = {
+        # Replaced within the bar; and one exactly at its end, which belongs to the next.
+        "SPY": [(at("14:00:10"), 10, 11), (at("14:00:50"), 12, 13), (at("14:01"), 90, 91)],
+        "OLD": [(at("13:58"), 5, 6)],  # still stands
+        "GONE": [(at("13:50"), 5, 6)],
+        "HALF": [(at("14:00:20"), 5, 0)],
+        "CROSSED": [(at("14:00:20"), 6, 5)],
+    }
+    feed = AlpacaQuotes("1m", url=fake.url)
+    rows = feed.fetch([*fake.quotes, "NONE"], at("14:00"), at("14:01:30"))
+    assert rows.to_numpy().tolist() == [[at("14:00"), "SPY", 12, 13], [at("14:00"), "OLD", 5, 6]]
+    assert len(fake.requests) == 6  # the bar from 14:01 has not ended
+    with pytest.raises(ValueError, match="parquet"):
+        feed.fetch(["SPY"], at("14:00") - pd.Timedelta("30D"), at("14:01"))

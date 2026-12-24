@@ -17,6 +17,39 @@ class MySource:
 `time` is the session date for daily bars, and the bar's start for intraday bars. Unfinished bars
 and bars outside the regular session are dropped for you. Intraday bars should start at the open.
 
+## A feed
+
+A feed delivers the values of one pipe of a [Strata model](../strata-compile/README.md). Any data
+source above is a feed too, once it has `fields`.
+
+```python
+class Filings:
+    freq = "irregular"  # or a bar length such as "1m", or "1D"
+    fields = ("bvps",)
+    per = "symbol"  # or "market": one series, without a symbol column
+
+    def fetch(self, symbols, start, end):
+        """Rows of time, symbol, known_at and the fields."""
+```
+
+- `time` is what a row describes: a bar's start, a session's date, or for an irregular feed any
+  moment, such as the end of a quarter.
+- `known_at` is when the row could first have been used, with a timezone. That keeps the future out
+  of a backtest. Regular bars may leave it out if they are known as soon as they end.
+- A correction is another row with the same `time` and a later `known_at` (irregular feeds only).
+
+| Built in | Delivers |
+|---|---|
+| `alpaca` | open, high, low, close, volume |
+| `alpaca-quotes` | the bid and ask standing at the end of each bar |
+| `parquet` | any columns of a file or folder at `path` |
+| `synthetic` | made-up bars, bid and ask |
+
+Built-in feeds take their bar length from the pipe. `alpaca-quotes` makes one request for each symbol
+and bar, which suits live trading; for a backtest, collect quotes in a parquet file. Both Alpaca feeds
+use the free `feed = "iex"`, a single exchange whose bid and ask are often wider than the whole
+market's. Use `feed = "sip"` if the model was trained on quotes from all exchanges.
+
 ## A broker
 
 Implement `Broker` from [`broker.py`](../harness/src/strata_harness/broker.py);
