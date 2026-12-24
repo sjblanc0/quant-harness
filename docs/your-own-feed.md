@@ -31,6 +31,14 @@ class Filings:
 | `per` | `"symbol"` if left out, or `"market"` for one series that all symbols share, such as an index |
 | `fetch` | the rows that describe moments from `start` to `end`; it may read an API, a database, a file |
 
+The harness always calls `fetch` with the same three arguments, and works them out from the model:
+
+| Argument | |
+|---|---|
+| `symbols` | the model's symbols |
+| `start` | as far back as its layers look, plus a few sessions to allow for gaps |
+| `end` | the time of the decision, or the end of the backtest |
+
 `fetch` returns a DataFrame with these columns. Extra rows and columns do no harm.
 
 | Column | |
