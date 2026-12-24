@@ -20,6 +20,7 @@ from . import daemon
 from .backtest import backtest as run_backtest
 from .broker import Costs
 from .config import ConfigError, Deployment, Workspace, _make, _newest
+from .exported import SUFFIX
 from .report import breakdown, metrics
 from .templates import FILES
 
@@ -55,6 +56,10 @@ def _pct(x: float | None) -> str:
 
 def _num(x: float | None) -> str:
     return "–" if x is None else f"{x:.2f}"
+
+
+def _value(x: float) -> str:
+    return "–" if pd.isna(x) else f"{x:.6g}"
 
 
 def _when(iso: str | None, tz) -> str:
@@ -222,6 +227,74 @@ def log(
     for e in reversed(ws.store().rows("events", d.key, n)):
         table.add_row(_when(e["at"], d.cal.tz), e["kind"], e["status"], e["detail"])
     out.print(table)
+
+
+@app.command()
+def replay(
+    name: str,
+    at: Annotated[
+        str | None, typer.Option(help="The last decision up to this time; the newest by default.")
+    ] = None,
+    symbol: Annotated[str | None, typer.Option(help="Show every layer for this one.")] = None,
+    every: Annotated[
+        bool, typer.Option("--all", help="Check every recorded decision instead.")
+    ] = False,
+    csv: Annotated[Path | None, typer.Option(help="Write all layers and weights here.")] = None,
+    workspace: Root = HERE,
+) -> None:
+    """Run a recorded decision of a .strata model again, and show how it came about."""
+    from .replay import replay as run_again
+
+    ws = Workspace(workspace)
+    d, store = ws.deployment(name), ws.store()
+    times = store.recordings(d.key)
+    if not times:
+        raise ConfigError(f"{name} has no recorded decisions; only {SUFFIX} models keep them")
+    if every:
+        off = [t for t in times if not run_again(store, d.key, t).same]
+        out.print(f"{len(times) - len(off)} of {len(times)} decisions came out the same.")
+        for t in off:
+            out.print(f"[red]different: {_when(t, d.cal.tz)}[/]")
+        raise typer.Exit(1 if off else 0)
+    if at:
+        try:
+            moment = pd.Timestamp(at)
+        except ValueError as problem:
+            raise ConfigError(f"--at {at}: use a time such as 2024-06-28 15:30") from problem
+        moment = moment.tz_convert("UTC") if moment.tz else moment.tz_localize(d.cal.tz)
+        if not (times := [t for t in times if pd.Timestamp(t) <= moment]):
+            raise ConfigError(f"{name} has no recorded decision up to {at}")
+    found = run_again(store, d.key, times[0])
+    weights = pd.Series(found.weights, dtype=float).reindex(found.layers.index)
+    if csv:
+        found.layers.assign(weight=weights).to_csv(csv)
+    out.print(f"{name}, {_when(found.at, d.cal.tz)}, model through {found.through}")
+    if found.recorded is None:
+        out.print("[yellow]It did not decide on weights then; harness log says why.[/]")
+    elif found.same:
+        out.print("[green]The same weights as recorded.[/]")
+    else:
+        out.print("[red]Not the weights that were recorded.[/]")
+    table = Table(box=SIMPLE_HEAD, padding=(0, 1), pad_edge=False)
+    if symbol:
+        if symbol not in found.layers.index:
+            raise ConfigError(f"the model does not trade {symbol}")
+        table.add_column("Layer")
+        table.add_column(symbol, justify="right")
+        for layer, value in found.layers.loc[symbol].items():
+            table.add_row(layer, _value(value))
+        out.print(table)
+        return
+    held = weights[weights.notna() & (weights != 0)].sort_values(ascending=False)
+    shown = list(found.layers.columns[-6:-1])  # the last ones before the weights
+    table.add_column("Symbol")
+    for column in ("Weight", *shown):
+        table.add_column(column, justify="right")
+    for s, weight in held.items():
+        table.add_row(s, f"{weight:+.2%}", *(_value(found.layers.at[s, c]) for c in shown))
+    out.print(table)
+    sat_out = int(weights.isna().sum())
+    out.print(f"{len(held)} of {len(weights)} symbols held, {sat_out} sat out for lack of data.")
 
 
 @app.command()

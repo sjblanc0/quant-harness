@@ -8,6 +8,7 @@ import math
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Any
 
 import pandas as pd
 
@@ -105,12 +106,15 @@ class Engine:
         grace: str = "10m",
         strict: bool = False,
         keep: int = 5,
+        record: int = 0,
     ):
         self.key, self.model, self.market = key, model, market
         self.broker, self.store, self.limits = broker, store, limits or Limits()
         self.grace = pd.Timedelta(grace)
         self.strict = strict  # raise model errors instead of recording them: for backtests
         self.keep = keep  # how many fitted models to hold on to
+        self.record = record  # how many decisions to keep for a replay
+        self._recording: Any = None
         self.fitted, self.version = None, None
         self._training: _Training | None = None
 
@@ -291,6 +295,17 @@ class Engine:
             status = "rejected" if isinstance(problem, LimitBreached) else "failed"
             detail = f"{type(problem).__name__}: {problem}"
         self.store.record(self.key, kind, at, status, detail)
+        self._keep_recording(at)
+
+    def _keep_recording(self, at: pd.Timestamp) -> None:
+        """Save what the decision saw. This comes last, so that it never delays an order."""
+        saw, self._recording = self._recording, None
+        if saw is None or self.strict or not self.record:
+            return
+        try:
+            self.store.add_recording(self.key, at, saw.model, saw.weights, saw.pack(), self.record)
+        except Exception:  # the decision stands without it
+            log.exception("%s: cannot record what the decision at %s saw", self.key, at)
 
     def _context(self, at: pd.Timestamp, **extra) -> Context:
         view = self.market.view(at)
@@ -319,7 +334,10 @@ class Engine:
             return "missed", "there is no fitted model yet"
         state = self.store.get(self.key, "model", {})
         ctx = self._context(at, fitted=self.fitted, account=self.broker.account(), state=state)
-        targets = self.model.decide(ctx)
+        try:
+            targets = self.model.decide(ctx)
+        finally:
+            self._recording = ctx.recording
         if targets is None:
             self.store.set(self.key, "model", state)
             return "held", ctx.note

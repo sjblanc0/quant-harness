@@ -26,6 +26,7 @@ class Context:
     state: dict[str, Any] = field(default_factory=dict)  # JSON-able memory between decisions
     closes_at: pd.Timestamp | None = None  # end of the current or latest session
     note: str = ""  # decide() may say something for the log
+    recording: Any = None  # what decide() saw, if it can be replayed
     _bars: Bars | None = None
     _tables: Mapping[str, pd.DataFrame] = field(default_factory=dict)
 
