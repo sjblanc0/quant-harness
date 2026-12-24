@@ -166,7 +166,9 @@ model = strata.build(recipe, universe=["AAA", "BBB"], through="2024-06-28", data
 model.save("day.strata")
 
 model = strata.load("day.strata")
-weights = model.run({"bars": {"close": close, "volume": volume}, "quotes": {"bid": bid, "ask": ask}})
+weights = model.run(
+    {"bars": {"close": close, "volume": volume}, "quotes": {"bid": bid, "ask": ask}}
+)
 ```
 
 `run` returns `{symbol: weight}`. Arrays are bars x symbols, in the order of `model.universe`, with
