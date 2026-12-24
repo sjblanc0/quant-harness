@@ -681,6 +681,11 @@ dependencies = [
     { name = "typer" },
 ]
 
+[package.optional-dependencies]
+strata = [
+    { name = "strata-compile" },
+]
+
 [package.dev-dependencies]
 dev = [
     { name = "pytest" },
@@ -694,8 +699,10 @@ requires-dist = [
     { name = "numpy", specifier = ">=1.26" },
     { name = "pandas", specifier = ">=2.2" },
     { name = "pyarrow", specifier = ">=15" },
+    { name = "strata-compile", marker = "extra == 'strata'", directory = "../strata-compile/python" },
     { name = "typer", specifier = ">=0.12" },
 ]
+provides-extras = ["strata"]
 
 [package.metadata.requires-dev]
 dev = [

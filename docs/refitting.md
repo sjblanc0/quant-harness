@@ -127,4 +127,5 @@ After a restart the slow layer is trained again, since the trainer itself is not
 ## Models trained somewhere else
 
 If a research project already trains the model on its own schedule, do not move the training here.
-Export each trained version as a [bundle](bundles.md); the harness picks up the newest and runs it.
+Export each trained version as a [`.strata` file](strata-models.md); the harness picks up the newest and
+runs it.

@@ -15,10 +15,10 @@ from typing import Any
 import pandas as pd
 
 from .broker import Broker, Costs, SimBroker
-from .bundle import Bundle, Bundles, newest
 from .data import Market, Parquet, Synthetic
 from .engine import Engine, Limits
-from .feeds import Connection, FeedError, Pipes
+from .exported import SUFFIX, Exported, Versions
+from .feeds import IRREGULAR, Connection, FeedError, Pipes, misfits
 from .model import Model
 from .schedule import Calendar, calendar
 from .store import Store
@@ -45,7 +45,7 @@ def load_object(path: str) -> Any:
 @dataclass
 class Deployment:
     name: str
-    model: str  # "module:Class", or a folder of bundles exported by another project
+    model: str  # "module:Class", or a folder of .strata files, or one such file
     symbols: list[str]  # in the file: a list, or the path of a text file
     mode: str = "paper"
     calendar: str = "XNYS"
@@ -72,7 +72,8 @@ class Deployment:
             raise ConfigError(f"{path}: unknown settings {unknown}")
         folder = path.resolve().parent
         root = folder.parent if folder.name == "deployments" else folder
-        if "symbols" not in raw and _is_folder(raw.get("model", ":")):
+        exported = not _is_class(raw.get("model", ":"))
+        if exported and "symbols" not in raw:
             raw["symbols"] = _newest(root / Path(raw["model"]).expanduser()).universe
         if missing := sorted({"model", "symbols"} - set(raw)):
             raise ConfigError(f"{path}: missing {missing}")
@@ -81,8 +82,8 @@ class Deployment:
         self = cls(**{"name": path.stem, **raw}, root=root)
         if not re.fullmatch(r"[A-Za-z0-9_-]{1,60}", self.name):
             raise ConfigError(f"{path}: name may only use letters, digits, '-' and '_'")
-        if self.feeds:
-            raise ConfigError(f"{path}: [feeds] are for Strata models, which cannot be run yet")
+        if self.feeds and not exported:
+            raise ConfigError(f"{path}: [feeds] are for {SUFFIX} models; others use [data]")
         if self.mode not in MODES:
             raise ConfigError(f"{path}: mode must be 'paper' or 'live'")
         if not self.symbols or len(set(self.symbols)) != len(self.symbols):
@@ -108,16 +109,22 @@ class Deployment:
         options = self._paths(self.refit)
         options.pop("keep", None)
         name, use = self.model, options.pop("use", None)
-        if _is_folder(self.model):
+        if not _is_class(self.model):
             if use:
                 raise ConfigError("[refit] use: a model exported elsewhere is trained elsewhere")
-            folder = self.root / Path(self.model).expanduser()
-            name, use = _newest(folder).model, partial(Bundles, folder)
+            if self.params:
+                raise ConfigError(f"[params] are for Python models: a {SUFFIX} file has its own")
+            path = self.root / Path(self.model).expanduser()
+            connect = partial(self.build_pipes, made={})
+            model = Exported(connect, self.symbols, self.cal, _newest(path))
+            trainer = _make(partial(Versions, path), options, "refit")
+            model.fit, model.refit = trainer.fit, trainer.when
+            return model
         model = _make(self._load(name), self._paths(self.params), "params")
         if not isinstance(model, Model):
             raise ConfigError(f"{name} is not a strata_harness.Model")
         if use:
-            trainer = _make(self._load(use) if isinstance(use, str) else use, options, "refit")
+            trainer = _make(self._load(use), options, "refit")
             model.fit = trainer.fit
             model.refit = getattr(trainer, "when", None) or model.refit
             if model.refit is None:
@@ -131,10 +138,28 @@ class Deployment:
         tables = {name: self._table(options) for name, options in self.tables.items()}
         return Market(source, self.symbols, self.cal, window, tables)
 
-    def build_pipes(self, model: dict) -> Pipes:
-        """Connect [feeds] to a Strata model's pipes. ``model`` is its description."""
-        known = model["recipe"]["pipes"]
+    def build_pipes(self, model: dict, made: dict | None = None) -> Pipes:
+        """Connect [feeds] to a Strata model's pipes. ``model`` is its description.
+
+        A pipe without a feed uses [data] if that fits. ``made`` keeps feeds, to share them.
+        """
+        known, made = model["recipe"]["pipes"], {} if made is None else made
+
+        def connect(options: dict, table: str) -> Any:
+            key = table, options.get("freq")
+            if key not in made:
+                made[key] = self._connect(options, table)
+            return made[key]
+
         connections = {}
+        for name, pipe in known.items():
+            if name not in self.feeds:
+                options = dict(self.data)
+                if options.get("use") in ("synthetic", "alpaca") and pipe["every"] != IRREGULAR:
+                    options["freq"] = pipe["every"]
+                connection = Connection(connect(options, "data"))
+                if not misfits(pipe, connection):
+                    connections[name] = connection
         for name, options in self.feeds.items():
             options = dict(options)
             names = options.pop("fields", {})
@@ -142,7 +167,7 @@ class Deployment:
                 raise ConfigError(f"[feeds.{name}] fields: use {{ pipe_field = 'feed_field' }}")
             if options.get("use") in BUILT_IN and name in known:
                 options.setdefault("freq", known[name]["every"])
-            connections[name] = Connection(self._connect(options, f"feeds.{name}"), names)
+            connections[name] = Connection(connect(options, f"feeds.{name}"), names)
         try:
             return Pipes(model, connections, self.cal)
         except FeedError as problem:
@@ -192,6 +217,7 @@ class Deployment:
     def build_engine(self, store: Store, now: pd.Timestamp) -> Engine:
         """A production engine, resumed from whatever the store remembers."""
         model = self.build_model()
+        self.check_feeds(model)
         market, broker = self.build_market(model.window), self.build_broker(now)
         engine = Engine(
             self.key, model, market, broker, store, self.build_limits(), self.grace,
@@ -201,6 +227,11 @@ class Deployment:
             store.add_equity(self.key, [(now, self.cash)])
         engine.resume(now)
         return engine
+
+    def check_feeds(self, model: Model) -> None:
+        """Fail before anything starts if the newest model's pipes and the feeds do not match."""
+        if isinstance(model, Exported):
+            model.load(Versions(self.root / Path(self.model).expanduser()).newest()[0])
 
     def build_limits(self) -> Limits:
         return _make(Limits, self.limits, "limits")
@@ -220,14 +251,14 @@ def _read_symbols(path: Path) -> list[str]:
         raise ConfigError(f"cannot read symbols from {path}: {problem}") from problem
 
 
-def _is_folder(model: str) -> bool:
-    return ":" not in model
+def _is_class(model: str) -> bool:
+    return ":" in model
 
 
-def _newest(folder: Path) -> Bundle:
+def _newest(path: Path) -> Any:
     try:
-        return newest(folder)
-    except (OSError, ValueError) as problem:
+        return Versions(path).newest()[1]
+    except (OSError, ValueError, RuntimeError) as problem:
         raise ConfigError(str(problem)) from problem
 
 

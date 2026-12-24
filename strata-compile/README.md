@@ -1,8 +1,7 @@
 # Strata
 
-> **Status: compiling and running models works, from the command line and from Python. The harness
-> does not use it yet**, so nothing here can trade. Parts marked *planned* are not implemented, and
-> the format may still change.
+> **Status: works from recipe to paper trading, but is young.** It has only been tested on made-up
+> prices, and the format may still change. Parts marked *planned* are not implemented.
 
 Strata is a file format for trading models, made of **pipes** that bring data in and **layers** that
 turn it into target weights. A compiler checks a recipe and writes one binary `.strata` file. The
@@ -51,7 +50,6 @@ every = "1m"
 fields = ["bid", "ask"]
 per = "symbol"
 every = "1m"
-max_age = "2m"
 if_missing = "skip_symbol"
 
 [pipes.fundamentals]
@@ -62,14 +60,17 @@ max_age = "200D"
 if_missing = "blank"
 ```
 
-`max_age` counts from the moment a value describes, not from when it came in.
+`max_age` is for irregular pipes, and counts from the moment a value describes, not from when it came
+in. A regular pipe only ever uses the bar that just ended.
 
-| `if_missing` | When a value is absent, or older than `max_age` |
+| `if_missing` | When the newest value is missing |
 |---|---|
-| `wait` (default) | hold the decision until it arrives, up to the deployment's `grace` |
-| `skip_symbol` | decide without that symbol, which gets no target weight |
-| `skip_decision` | leave the whole portfolio alone |
+| `wait` (default) | if no symbol has it, hold the decision until it arrives, up to the deployment's `grace` |
+| `skip_symbol` | decide without the symbols that lack it |
+| `skip_decision` | leave the whole portfolio alone if any symbol lacks it |
 | `blank` | pass a missing value on, for layers that accept one |
+
+[What the harness does](../docs/strata-models.md#when-data-is-late) in each case is described with it.
 
 ## Layers: where the pipes are consumed
 
@@ -127,8 +128,7 @@ that was *known* by then.
 
 ## Feeds: where the data comes from
 
-The deployment connects one feed to each pipe, by name. The feeds work today; running a Strata model
-in a deployment is *planned*, so these settings are refused until then.
+The deployment connects one feed to each pipe, by name:
 
 ```toml
 model = "models/alpha-1"
@@ -157,7 +157,8 @@ newest bar has not arrived, its values are missing: an older bar never takes its
 
 ## Running a model
 
-From Python, in a project that has Rust installed:
+To trade a model, [deploy it](../docs/strata-models.md). To run one yourself, from Python with Rust
+installed:
 
 ```sh
 pip install "git+https://github.com/sjblanc0/strata-harness#subdirectory=strata-compile/python"
@@ -185,8 +186,8 @@ layer, to see how a decision came about.
   trade is not a bar, and "5 bars back" does not count it.
 - A symbol without the newest bar of a regular pipe **sits out**: it is not ranked and gets no
   weight. With `if_missing = "blank"` it takes part.
-- The caller gives the model finished bars only, and applies `decide`, `flat_from`, `max_age`, `wait`
-  and `skip_decision`. The harness will do that (*planned*).
+- The caller gives the model finished bars only, and applies `decide`, `flat_from`, `max_age` and
+  `if_missing`. [The harness](../docs/strata-models.md) does that for you.
 
 ## What stays in the deployment
 

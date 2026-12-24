@@ -19,8 +19,7 @@ from rich.table import Table
 from . import daemon
 from .backtest import backtest as run_backtest
 from .broker import Costs
-from .bundle import Bundle
-from .config import ConfigError, Deployment, Workspace, _make
+from .config import ConfigError, Deployment, Workspace, _make, _newest
 from .report import breakdown, metrics
 from .templates import FILES
 
@@ -89,6 +88,7 @@ def backtest(
     d = ws.deployment(name)
     end = end or str((pd.Timestamp.now() - pd.Timedelta("1D")).date())
     model = d.build_model()
+    d.check_feeds(model)
     with Progress(console=out, transient=True) as bar:
         task = bar.add_task(f"Backtesting {name}", total=1.0)
         result = run_backtest(
@@ -263,10 +263,9 @@ def rollback(
 
 
 @app.command()
-def bundle(path: Path) -> None:
-    """Show what a bundle file holds."""
-    about = Bundle.read(path).manifest()
-    out.print_json(data=about)
+def show(path: Path) -> None:
+    """Describe a .strata model, or the newest one in a folder, without its trained numbers."""
+    out.print_json(_newest(path).describe())
 
 
 @app.command()

@@ -64,8 +64,8 @@ class Pipes:
             if name not in feeds:
                 problems.append(f"pipe {name!r} has no feed; it is needed by {layers}")
                 continue
-            misfits = _misfits(pipe, feeds[name])
-            problems += [f"pipe {name!r}: {why}; it is needed by {layers}" for why in misfits]
+            found = misfits(pipe, feeds[name])
+            problems += [f"pipe {name!r}: {why}; it is needed by {layers}" for why in found]
         if problems:
             raise FeedError("\n".join(sorted(problems)))
         self._pipes = {
@@ -75,15 +75,19 @@ class Pipes:
             for name, pipe in pipes.items()
         }
 
+    loaded = False
+
     def load(self, start: pd.Timestamp, end: pd.Timestamp) -> None:
         """Fetch everything that decisions in [start, end] look at."""
         for pipe in self._pipes.values():
             pipe.load(start, end)
+        self.loaded = True
 
     def refresh(self, now: pd.Timestamp) -> None:
         """Bring the inputs up to ``now``, fetching no more than today's bars if possible."""
         for pipe in self._pipes.values():
             pipe.refresh(now)
+        self.loaded = True
 
     def view(self, now: pd.Timestamp) -> dict[str, dict[str, np.ndarray]]:
         """What was known at ``now``, in the form ``strata.Model.run`` takes.
@@ -94,7 +98,8 @@ class Pipes:
         return {name: pipe.view(now) for name, pipe in self._pipes.items()}
 
 
-def _misfits(pipe: dict, connection: Connection) -> list[str]:
+def misfits(pipe: dict, connection: Connection) -> list[str]:
+    """What keeps a feed from serving a pipe."""
     feed, names = connection.feed, connection.names
     if lacks := [a for a in ("freq", "fields", "fetch") if not hasattr(feed, a)]:
         return [f"its feed {type(feed).__name__} has no {', '.join(lacks)}"]

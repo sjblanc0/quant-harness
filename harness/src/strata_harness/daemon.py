@@ -149,7 +149,7 @@ def _pause(engine: Engine, now: pd.Timestamp, caught_up: bool, failures: int) ->
     if not caught_up:
         return RETRY
     cursor = pd.Timestamp(engine.store.get(engine.key, "cursor"))
-    schedules = [s for s in (engine.model.when, engine.model.refit) if s]
+    schedules = [s for s in (engine.when, engine.model.refit) if s]
     times = [s.next(engine.market.cal, cursor) for s in schedules]
     waits = [(t - now).total_seconds() + 0.05 for t in times if t is not None]
     return max(min([*waits, HEARTBEAT]), 0.0)
