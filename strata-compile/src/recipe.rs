@@ -29,6 +29,44 @@ pub struct Pipe {
     pub max_age: Option<String>,
     #[serde(default)]
     pub if_missing: IfMissing,
+    #[serde(default, skip_serializing_if = "Gaps::skipped")]
+    pub gaps: Gaps,
+    #[serde(default, skip_serializing_if = "Source::is_feed")]
+    pub from: Source,
+}
+
+/// What a row without all of its values is to a symbol.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Gaps {
+    /// Not one of its bars: looking back passes over it.
+    #[default]
+    Skip,
+    /// A bar with missing values, so that every symbol has the same bars.
+    Keep,
+}
+
+impl Gaps {
+    fn skipped(&self) -> bool {
+        *self == Gaps::Skip
+    }
+}
+
+/// Where a pipe's values come from.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Source {
+    /// A feed that the deployment connects.
+    #[default]
+    Feed,
+    /// Whoever runs the model fills it with the weights held now.
+    Portfolio,
+}
+
+impl Source {
+    fn is_feed(&self) -> bool {
+        *self == Source::Feed
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]

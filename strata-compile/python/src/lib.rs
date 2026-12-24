@@ -141,8 +141,11 @@ fn build(
     universe: Vec<String>,
     through: &str,
     data: BTreeMap<String, Vec<u8>>,
+    all_width: Option<u64>,
+    widths: BTreeMap<String, u64>,
 ) -> PyResult<Model> {
-    strata_core::build(recipe, &data, universe, through).map(Model).map_err(refuse)
+    let widths = strata_core::Widths { all: all_width, layers: widths };
+    strata_core::build_with(recipe, &data, universe, through, &widths).map(Model).map_err(refuse)
 }
 
 /// Read and check a .strata file.

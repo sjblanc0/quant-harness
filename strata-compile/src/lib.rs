@@ -7,6 +7,7 @@
 mod bytes;
 mod data;
 mod file;
+mod formula;
 mod graph;
 mod layers;
 mod network;
@@ -23,7 +24,7 @@ pub use data::{Data, Linear};
 pub use file::{Model, FORMAT};
 pub use graph::{PipePlan, Plan};
 pub use network::{Network, Shape};
-pub use recipe::{IfMissing, Layer, Names, Output, Per, Pipe, Recipe};
+pub use recipe::{Gaps, IfMissing, Layer, Names, Output, Per, Pipe, Recipe, Source};
 pub use run::{Feed, Outcome};
 pub use trees::{Forest, Transform, Tree};
 
@@ -60,7 +61,37 @@ pub fn build(
     universe: Vec<String>,
     through: &str,
 ) -> Result<Model> {
-    let recipe = read(recipe)?;
+    build_with(recipe, data, universe, through, &Widths::default())
+}
+
+/// How many bits the results of layers keep, 32 or 64, chosen when compiling.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Widths {
+    /// For layers whose recipe does not say.
+    pub all: Option<u64>,
+    /// By layer; these replace what the recipe says.
+    pub layers: BTreeMap<String, u64>,
+}
+
+/// The same as [`build`], with widths. The file records them like any other setting.
+pub fn build_with(
+    recipe: &str,
+    data: &BTreeMap<String, Vec<u8>>,
+    universe: Vec<String>,
+    through: &str,
+    widths: &Widths,
+) -> Result<Model> {
+    let mut recipe = read(recipe)?;
+    if let Some(name) = widths.layers.keys().find(|name| !recipe.layers.contains_key(*name)) {
+        return Err(format!("width: there is no layer {name:?}").into());
+    }
+    for (name, layer) in &mut recipe.layers {
+        if let Some(bits) = widths.layers.get(name) {
+            layer.settings.insert("width".into(), (*bits).into());
+        } else if let Some(bits) = widths.all {
+            layer.settings.entry("width".into()).or_insert(bits.into());
+        }
+    }
     let mut problems = vec![];
     let mut trained = BTreeMap::new();
     for (name, bytes) in data {

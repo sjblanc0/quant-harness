@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
-use strata::{IfMissing, Model, Per};
+use strata::{IfMissing, Model, Per, Widths};
 
 /// Compile layered trading models, and look inside them.
 #[derive(Parser)]
@@ -30,6 +30,10 @@ enum Command {
         /// Last day of data it was trained on, YYYY-MM-DD.
         #[arg(long)]
         through: String,
+        /// Round results to 32 bits: of every layer (32), or of one (NAME=32). Repeat for more.
+        /// Without it they keep what the recipe says, or 64.
+        #[arg(long, value_name = "[LAYER=]BITS")]
+        width: Vec<String>,
         #[arg(long)]
         out: PathBuf,
     },
@@ -58,7 +62,7 @@ fn main() -> ExitCode {
 
 fn run(command: Command) -> Result<(), Box<dyn Error>> {
     match command {
-        Command::Build { recipe, data, universe, through, out } => {
+        Command::Build { recipe, data, universe, through, width, out } => {
             let mut files = BTreeMap::new();
             for pair in data {
                 let (name, path) = pair.split_once('=').ok_or("--data takes NAME=FILE")?;
@@ -67,7 +71,9 @@ fn run(command: Command) -> Result<(), Box<dyn Error>> {
                 }
             }
             let symbols = read(&universe)?.split_whitespace().map(String::from).collect();
-            let model = strata::build(&read(&recipe)?, &files, symbols, &through)?;
+            let widths = read_widths(&width)?;
+            let recipe = read(&recipe)?;
+            let model = strata::build_with(&recipe, &files, symbols, &through, &widths)?;
             strata::write(&out, &model.to_bytes())?;
             print(&model);
             println!("wrote   {}", out.display());
@@ -88,6 +94,25 @@ fn run(command: Command) -> Result<(), Box<dyn Error>> {
         }
     }
     Ok(())
+}
+
+fn read_widths(given: &[String]) -> Result<Widths, String> {
+    let mut widths = Widths::default();
+    for text in given {
+        let (layer, bits) = match text.split_once('=') {
+            Some((layer, bits)) => (Some(layer), bits),
+            None => (None, text.as_str()),
+        };
+        let bits = bits.parse().map_err(|_| format!("--width {text}: use 32 or 64"))?;
+        let repeated = match layer {
+            Some(layer) => widths.layers.insert(layer.to_string(), bits).is_some(),
+            None => widths.all.replace(bits).is_some(),
+        };
+        if repeated {
+            return Err(format!("--width {text}: it is given twice"));
+        }
+    }
+    Ok(widths)
 }
 
 fn read_bytes(path: &Path) -> Result<Vec<u8>, String> {

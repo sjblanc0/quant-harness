@@ -98,3 +98,18 @@ def test_trees_from_lightgbm_text():
     quotes = {"bid": rows, "ask": rows + 0.01}
     weights = model.run({"bars": {"close": rows, "volume": rows}, "quotes": quotes})
     assert weights == {"A": 0.0, "B": 0.0}  # a fifth of two symbols is none
+
+
+def test_widths_are_chosen_when_compiling():
+    def layers(width):
+        how = {"universe": ["A", "B", "C", "D"], "through": "2024-06-28", "width": width}
+        built = strata.build(RECIPE, **how)
+        return json.loads(built.describe())["recipe"]["layers"], built.layers(pipes())
+
+    assert all("width" not in layer for layer in layers(None)[0].values())
+    recipe, values = layers(32)
+    assert all(layer["width"] == 32 for layer in recipe.values())
+    np.testing.assert_array_equal(values["gap"], values["gap"].astype(np.float32))
+    assert [k for k, layer in layers({"own": 32})[0].items() if "width" in layer] == ["own"]
+    with pytest.raises(ValueError, match="no layer"):
+        layers({"nothing": 32})

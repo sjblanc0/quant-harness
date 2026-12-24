@@ -19,7 +19,7 @@ from .broker import Broker, Costs, SimBroker
 from .data import Market, Parquet, Synthetic
 from .engine import Engine, Limits
 from .exported import SUFFIX, Exported, Versions
-from .feeds import IRREGULAR, Connection, FeedError, Pipes, misfits
+from .feeds import IRREGULAR, PORTFOLIO, Connection, FeedError, Pipes, misfits
 from .model import Model
 from .schedule import Calendar, calendar
 from .store import Store
@@ -161,7 +161,7 @@ class Deployment:
 
         connections = {}
         for name, pipe in known.items():
-            if name not in self.feeds:
+            if name not in self.feeds and pipe.get("from") != PORTFOLIO:
                 options = dict(self.data)
                 if options.get("use") in ("synthetic", "alpaca") and pipe["every"] != IRREGULAR:
                     options["freq"] = pipe["every"]

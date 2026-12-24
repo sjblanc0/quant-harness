@@ -153,7 +153,7 @@ class Exported(Model):
         pipes, rules = ctx.fitted.pipes, ctx.fitted.rules
         if self.period and not pipes.loaded:
             pipes.load(*self.period)
-        view = pipes.view(ctx.now)
+        view = pipes.view(ctx.now, ctx.weights if pipes.needs_portfolio else None)
         ctx.recording = Recording(ctx.fitted.data, view)
         for name, share in _missing(view).items():
             rule = rules[name]
@@ -187,7 +187,10 @@ def _missing(view: dict[str, dict[str, np.ndarray]]) -> dict[str, float]:
 
 
 def read_schedule(text: str) -> Schedule:
-    """ "every 30m from open+6m to close-10m" or "daily at close+5m"; the compiler checked it."""
+    """ "every 30m from open+6m to close-10m", "daily at close+5m" or "every 5 sessions at
+    close+5m"; the compiler checked it."""
+    if at := re.fullmatch(r"every (\d+) sessions at (\S+)", text):
+        return daily(at=at[2], every=int(at[1]))
     if at := re.fullmatch(r"daily at (\S+)", text):
         return daily(at=at[1])
     every, start, end = re.fullmatch(r"every (\S+)(?: from (\S+))?(?: to (\S+))?", text).groups()

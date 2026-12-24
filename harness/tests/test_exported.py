@@ -1,5 +1,6 @@
 """Exported models in a deployment: same books as the backtest, and nothing rash without data."""
 
+import json
 import pickle
 import re
 from pathlib import Path
@@ -13,6 +14,7 @@ from strata_harness import Calendar, Costs, Synthetic, backtest
 from strata_harness.cli import app
 from strata_harness.config import ConfigError, Deployment, Workspace
 from strata_harness.exported import read_schedule
+from strata_harness.replay import replay
 from strata_harness.store import Store
 from tests.test_engine import Clock
 
@@ -347,3 +349,70 @@ def test_a_model_compiled_as_in_the_guide_trades(tmp_path, monkeypatch):
     assert last(engine)[:2] == ("14:00", "done") and len(held(engine)) == 0
     engine.run_due(Clock("2024-06-03 14:31Z"))
     assert len(held(engine)) == 2
+
+
+DAILY = """
+name = "m"
+decide = "every 2 sessions at close+5m"
+[pipes.bars]
+fields = ["close"]
+per = "symbol"
+every = "1D"
+gaps = "keep"
+[pipes.held]
+fields = ["weight"]
+per = "symbol"
+every = "irregular"
+from = "portfolio"
+[layers]
+r = { type = "return", of = "bars.close", bars = 3 }
+enter = { type = "formula", of = "count", value = "1 / count" }
+stay = { type = "formula", of = "count", value = "2 / count" }
+count = { type = "market_sum", of = "one" }
+one = { type = "formula", of = "r", value = "if(missing(r), 0, 1)" }
+top = { type = "keep_top", of = ["r", "held.weight", "enter", "stay"] }
+raw = { type = "formula", of = "top", value = "if(top > 0, 1, nan)" }
+new = { type = "capped", of = "raw", cap = 0.5 }
+book = { type = "rebalance", of = ["new", "held.weight"], least = 0.02 }
+[output]
+weights = "book"
+"""
+
+
+def test_a_daily_model_knows_what_it_holds(tmp_path):
+    folder = tmp_path / "models" / "m"
+    folder.mkdir(parents=True)
+    model = strata.build(DAILY, universe=SYMBOLS, through="2024-05-31")
+    model.save(folder / "2024-05-31.strata")
+    path = tmp_path / "m.toml"
+    path.write_text('model = "models/m"\n[data]\nuse = "synthetic"\nfreq = "1D"\n')
+    d = Deployment.read(path)
+    d.check_feeds(d.build_model())
+
+    # By hand: hold the best one, and one held already while it is among the best two.
+    whole = d.build_engine(Store(), pd.Timestamp("2024-06-03 13:00Z"))
+    end = pd.Timestamp("2024-07-12 21:00Z")
+    moments = read_schedule(model.decide).between(CAL, pd.Timestamp("2024-06-03 13:00Z"), end)
+    prices = Synthetic("1D").fetch(SYMBOLS, pd.Timestamp("2024-05-01", tz="UTC"), end)
+    close = prices.pivot(index="time", columns="symbol", values="close")
+    wanted, holding = [], set()
+    for at in moments:
+        known = close[close.index < at.tz_localize(None)]
+        best = (known.iloc[-1] / known.iloc[-4] - 1).sort_values(ascending=False).index
+        holding = {best[0]} | (holding & set(best[:2]))
+        wanted.append(holding)
+    assert any(len(names) == 2 for names in wanted)  # or this would show nothing
+
+    # The same with a restart after every step: nothing is remembered but the portfolio.
+    parts, store = [], Store()
+    for at in moments:
+        clock = Clock(at + pd.Timedelta("1m"))
+        whole.run_due(clock)
+        start(d, store, at - pd.Timedelta("1m")).run_due(clock)
+        latest = store.recordings(d.key)[0]
+        weights = [json.loads(s.recording(d.key, latest)[1]) for s in (store, whole.store)]
+        assert weights[0] == pytest.approx(weights[1])
+        parts.append({s for s, w in weights[0].items() if w})
+    assert parts == wanted
+    again = replay(store, d.key, store.recordings(d.key)[0])
+    assert again.same and again.recorded
