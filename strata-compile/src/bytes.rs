@@ -28,7 +28,7 @@ impl<'a> Reader<'a> {
         get: fn([u8; N]) -> T,
     ) -> Result<Vec<T>, String> {
         let bytes = self.take(n.checked_mul(N).ok_or("it is cut off")?)?;
-        Ok(bytes.chunks_exact(N).map(|c| get(c.try_into().expect("chunks of N"))).collect())
+        Ok(bytes.as_chunks::<N>().0.iter().map(|c| get(*c)).collect())
     }
 
     pub fn names(&mut self) -> Result<Vec<String>, String> {
