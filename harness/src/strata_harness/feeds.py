@@ -19,6 +19,7 @@ from .schedule import Calendar
 
 IRREGULAR = "irregular"
 SLACK = 5  # extra sessions, so that a symbol with gaps still has enough bars
+PORTFOLIO = "portfolio"  # a pipe with the weights held now; it takes no feed
 LOOKBACK = pd.Timedelta("730D")  # how old an irregular value may be if its pipe has no max_age
 
 
@@ -57,7 +58,9 @@ class Pipes:
     """All inputs of one model. ``model`` is what ``strata.Model.describe()`` says, as a dict."""
 
     def __init__(self, model: dict, feeds: Mapping[str, Connection], cal: Calendar):
-        pipes, plans = model["recipe"]["pipes"], model["plan"]["pipes"]
+        every, plans = model["recipe"]["pipes"], model["plan"]["pipes"]
+        pipes = {name: pipe for name, pipe in every.items() if pipe.get("from") != PORTFOLIO}
+        self._held, self._universe = sorted(every.keys() - pipes), model["universe"]
         problems = [f"[feeds.{name}]: the model has no such pipe" for name in feeds.keys() - pipes]
         for name, pipe in pipes.items():
             layers = ", ".join(plans[name]["feeds"])
@@ -77,6 +80,10 @@ class Pipes:
 
     loaded = False
 
+    @property
+    def needs_portfolio(self) -> bool:
+        return bool(self._held)
+
     def load(self, start: pd.Timestamp, end: pd.Timestamp) -> None:
         """Fetch everything that decisions in [start, end] look at."""
         for pipe in self._pipes.values():
@@ -89,13 +96,22 @@ class Pipes:
             pipe.refresh(now)
         self.loaded = True
 
-    def view(self, now: pd.Timestamp) -> dict[str, dict[str, np.ndarray]]:
+    def view(
+        self, now: pd.Timestamp, held: Mapping[str, float] | None = None
+    ) -> dict[str, dict[str, np.ndarray]]:
         """What was known at ``now``, in the form ``strata.Model.run`` takes.
 
         The newest row of a regular pipe is always the newest bar that has ended. If its values
         have not arrived they are missing; an older bar never takes their place.
+
+        ``held`` are the weights in the portfolio, for models that ask. Without it they are zero.
         """
-        return {name: pipe.view(now) for name, pipe in self._pipes.items()}
+        view = {name: pipe.view(now) for name, pipe in self._pipes.items()}
+        if self._held:
+            now_held = held if held is not None else {}
+            weights = np.array([[now_held.get(symbol, 0.0) for symbol in self._universe]])
+            view |= {name: {"weight": weights} for name in self._held}
+        return view
 
 
 def misfits(pipe: dict, connection: Connection) -> list[str]:

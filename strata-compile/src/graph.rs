@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::data::Data;
 use crate::layers::{Blanks, Gives, Kind, Settings, Takes};
-use crate::recipe::{IfMissing, Per, Recipe};
+use crate::recipe::{Gaps, IfMissing, Per, Recipe, Source as From};
 use crate::{units, Problems, Result};
 
 /// What the compiler works out from a recipe.
@@ -70,6 +70,8 @@ struct Flow {
     blank: bool,
     /// The pipe whose bars it steps through. None if there is only a newest value.
     pipe: Option<String>,
+    /// Every symbol has the same bars.
+    same_bars: bool,
 }
 
 pub fn check(recipe: &Recipe, trained: &BTreeMap<String, Data>) -> Result<(Plan, Vec<Step>)> {
@@ -108,6 +110,14 @@ pub fn check(recipe: &Recipe, trained: &BTreeMap<String, Data>) -> Result<(Plan,
             ),
             _ => {}
         }
+        let portfolio = pipe.fields == ["weight"] && pipe.per == Per::Symbol && step.is_none();
+        if pipe.from == From::Portfolio && !(portfolio && pipe.max_age.is_none()) {
+            let form = "fields = [\"weight\"], per = \"symbol\", every = \"irregular\"";
+            note(&place, format!("from = \"portfolio\" goes with {form} and no max_age"));
+        }
+        if pipe.gaps == Gaps::Keep && step.is_none() {
+            note(&place, "gaps is for regular data".into());
+        }
         if recipe.layers.contains_key(name) {
             note(&place, "a layer has the same name".into());
         }
@@ -139,6 +149,8 @@ pub fn check(recipe: &Recipe, trained: &BTreeMap<String, Data>) -> Result<(Plan,
         let count = match kind.takes {
             Takes::One | Takes::Field | Takes::Pipe(_) => of.len() == 1,
             Takes::Two => of.len() == 2,
+            Takes::Four => of.len() == 4,
+            Takes::OneOrTwo => of.len() == 1 || of.len() == 2,
             Takes::Any => !of.is_empty(),
         };
         if !count {
@@ -310,7 +322,8 @@ fn flow(
                     Flow {
                         per: pipe.per,
                         weights: false,
-                        blank: pipe.if_missing == IfMissing::Blank,
+                        blank: pipe.if_missing == IfMissing::Blank || pipe.gaps == Gaps::Keep,
+                        same_bars: pipe.gaps == Gaps::Keep,
                         pipe: (pipe.every != "irregular").then(|| name.to_string()),
                     }
                 }
@@ -321,7 +334,7 @@ fn flow(
         let blank = inputs.iter().any(|f| f.blank);
         let same = inputs.iter().all(|f| f.pipe == inputs[0].pipe);
         let pipe = inputs[0].pipe.clone().filter(|_| same);
-        if inputs.iter().any(|f| f.weights) {
+        if inputs.iter().any(|f| f.weights) && !kind.takes_weights {
             note(format!("{} cannot take weights", kind.name));
         }
         if kind.across_symbols && !per_symbol {
@@ -332,7 +345,8 @@ fn flow(
         }
         if (settings.lookback() > 0 || kind.takes == Takes::Field) && pipe.is_none() {
             let why = if same {
-                "but its input only has a newest value"
+                "but its input only has a newest value (layers that compare symbols have more \
+                 if their pipe has gaps = \"keep\")"
             } else {
                 "so all of its inputs have to come from the same pipe"
             };
@@ -351,8 +365,10 @@ fn flow(
         };
         let weights = kind.gives == Gives::Weights;
         let blank = blank && kind.blanks == Blanks::Pass;
-        let pipe = pipe.filter(|_| !kind.newest_only);
-        flows.insert(name.to_string(), Flow { per, weights, blank, pipe });
+        let same_bars = pipe.is_some() && inputs[0].same_bars;
+        let steps = !kind.newest_only && (same_bars || !kind.needs_same_bars);
+        let pipe = pipe.filter(|_| steps);
+        flows.insert(name.to_string(), Flow { per, weights, blank, pipe, same_bars });
     }
     let output = recipe.output.weights.as_str();
     if !flows[output].weights {

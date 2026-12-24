@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 
 use serde_json::Value;
 
+use crate::formula::Formula;
 use crate::recipe::Layer;
 
 #[derive(Debug, PartialEq)]
@@ -18,6 +19,10 @@ pub struct Kind {
     pub across_symbols: bool,
     /// Works out its newest value only, so nothing can look back over it.
     pub newest_only: bool,
+    /// Like `newest_only`, unless every symbol has the same bars.
+    pub needs_same_bars: bool,
+    /// Can work on weights as on any other value.
+    pub takes_weights: bool,
     /// Needs `data` of its own kind: something that was trained.
     pub trained: bool,
 }
@@ -26,6 +31,8 @@ pub struct Kind {
 pub enum Takes {
     One,
     Two,
+    Four,
+    OneOrTwo,
     Any,
     /// A pipe's field, not another layer: it reads whole sessions.
     Field,
@@ -66,11 +73,17 @@ pub enum Allows {
     Word(&'static str),
     /// Any number.
     Number,
+    /// Above 0, up to 1.
+    Fraction,
+    /// Arithmetic on the inputs, by their names.
+    Formula,
+    /// Bits of a number.
+    Width,
 }
 
 /// A layer's settings, checked.
 #[derive(Debug, Clone, PartialEq)]
-pub struct Settings(BTreeMap<&'static str, f64>);
+pub struct Settings(BTreeMap<&'static str, f64>, Option<Formula>);
 
 const MOST: u64 = 100_000;
 
@@ -87,6 +100,17 @@ const FRACTION: Setting = Setting { key: "fraction", allows: Allows::Share, requ
 const MIN_SYMBOLS: Setting =
     Setting { key: "min_symbols", allows: Allows::Whole(2), required: false };
 
+/// Every layer has this one.
+const WIDTH: Setting = Setting { key: "width", allows: Allows::Width, required: false };
+const FORMULA: Setting = Setting { key: "value", allows: Allows::Formula, required: true };
+const WARM_UP: Setting = Setting { key: "history", allows: Allows::Whole(2), required: true };
+const DECAY: Setting = Setting { key: "decay", allows: Allows::Fraction, required: true };
+const SHARE: Setting = Setting { key: "share", allows: Allows::Fraction, required: true };
+const CAP: Setting = Setting { key: "cap", allows: Allows::Fraction, required: true };
+const LEAST: Setting = Setting { key: "least", allows: Allows::Fraction, required: true };
+const MIN_ENTER: Setting = Setting { key: "min_enter", allows: Allows::Whole(0), required: false };
+const MIN_STAY: Setting = Setting { key: "min_stay", allows: Allows::Whole(0), required: false };
+
 const VALUE: Kind = Kind {
     name: "",
     about: "",
@@ -96,12 +120,15 @@ const VALUE: Kind = Kind {
     blanks: Blanks::Pass,
     across_symbols: false,
     newest_only: false,
+    needs_same_bars: false,
+    takes_weights: false,
     trained: false,
 };
 
 const ROLLING: Kind = Kind { settings: &[WINDOW, MIN_BARS, WITHIN], ..VALUE };
 const SESSION: Kind = Kind { takes: Takes::Field, newest_only: true, ..VALUE };
-const ACROSS: Kind = Kind { across_symbols: true, newest_only: true, ..VALUE };
+const ACROSS: Kind = Kind { across_symbols: true, needs_same_bars: true, ..VALUE };
+const MARKET: Kind = Kind { gives: Gives::Market, blanks: Blanks::Absorb, ..ACROSS };
 
 pub const KINDS: &[Kind] = &[
     Kind {
@@ -134,6 +161,47 @@ pub const KINDS: &[Kind] = &[
         about: "sample standard deviation of the last `window` bars",
         ..ROLLING
     },
+    Kind { name: "rolling_median", about: "median of the last `window` bars", ..ROLLING },
+    Kind { name: "rolling_max", about: "highest of the last `window` bars", ..ROLLING },
+    Kind { name: "rolling_min", about: "lowest of the last `window` bars", ..ROLLING },
+    Kind {
+        name: "rolling_beta",
+        about: "slope of the first on the second over the last `window` bars",
+        takes: Takes::Two,
+        ..ROLLING
+    },
+    Kind {
+        name: "rolling_residual",
+        about: "what the line through the last `window` bars leaves of the first's newest value",
+        takes: Takes::Two,
+        ..ROLLING
+    },
+    Kind {
+        name: "ewm_std",
+        about: "standard deviation of the last `window` bars, each older one weighing `decay` times as much",
+        settings: &[WINDOW, DECAY],
+        ..VALUE
+    },
+    Kind {
+        name: "wilder_mean",
+        about: "Wilder's average, 1/`window` of each new value, started `history` bars ago",
+        settings: &[WINDOW, WARM_UP],
+        ..VALUE
+    },
+    Kind {
+        name: "drawdown",
+        about: "fall from the highest level of the last `window` bars, from returns",
+        ..ROLLING
+    },
+    Kind { name: "lag", about: "the value `bars` bars ago", settings: &[BARS, WITHIN], ..VALUE },
+    Kind {
+        name: "formula",
+        about: "arithmetic on the inputs, written in `value`",
+        takes: Takes::Any,
+        settings: &[FORMULA],
+        takes_weights: true,
+        ..VALUE
+    },
     Kind { name: "session_sum", about: "sum since the session opened", ..SESSION },
     Kind {
         name: "session_bar",
@@ -148,11 +216,19 @@ pub const KINDS: &[Kind] = &[
     },
     Kind { name: "rank", about: "place among the symbols, from -1 (lowest) to 1", ..ACROSS },
     Kind {
-        name: "market_mean",
-        about: "mean over the symbols",
-        gives: Gives::Market,
-        blanks: Blanks::Absorb,
+        name: "rank_share",
+        about: "place among the symbols with a value, as a share: 1 is the highest",
         ..ACROSS
+    },
+    Kind { name: "place", about: "1 for the highest value, 2 for the next, and so on", ..ACROSS },
+    Kind { name: "market_mean", about: "mean over the symbols", ..MARKET },
+    Kind { name: "market_sum", about: "sum over the symbols", ..MARKET },
+    Kind { name: "market_std", about: "standard deviation over the symbols", ..MARKET },
+    Kind {
+        name: "market_quantile",
+        about: "the value that `share` of the symbols are below",
+        settings: &[SHARE],
+        ..MARKET
     },
     Kind {
         name: "trees",
@@ -185,6 +261,38 @@ pub const KINDS: &[Kind] = &[
         settings: &[FRACTION, MIN_SYMBOLS],
         gives: Gives::Weights,
         blanks: Blanks::Refuse,
+        newest_only: true,
+        ..ACROSS
+    },
+    Kind {
+        name: "keep_top",
+        about: "1 for symbols to hold: those that enter at the top, and those held that stay high enough",
+        takes: Takes::Four,
+        settings: &[MIN_ENTER, MIN_STAY],
+        blanks: Blanks::Absorb,
+        newest_only: true,
+        ..ACROSS
+    },
+    Kind {
+        name: "capped",
+        about: "weights in proportion to the values, none above `cap`",
+        takes: Takes::OneOrTwo,
+        settings: &[CAP, MIN_SYMBOLS],
+        gives: Gives::Weights,
+        blanks: Blanks::Absorb,
+        newest_only: true,
+        takes_weights: true,
+        ..ACROSS
+    },
+    Kind {
+        name: "rebalance",
+        about: "the first weights, or the second (those held) while no change is as large as `least`",
+        takes: Takes::Two,
+        settings: &[LEAST],
+        gives: Gives::Weights,
+        blanks: Blanks::Absorb,
+        newest_only: true,
+        takes_weights: true,
         ..ACROSS
     },
 ];
@@ -198,18 +306,20 @@ impl Kind {
     }
 
     pub fn read(&self, layer: &Layer) -> Result<Settings, String> {
-        let known: Vec<_> = self.settings.iter().map(|s| s.key).collect();
+        let settings = || self.settings.iter().chain([&WIDTH]);
+        let known: Vec<_> = settings().map(|s| s.key).collect();
         if let Some(extra) = layer.settings.keys().find(|k| !known.contains(&k.as_str())) {
-            let has = if known.is_empty() {
-                String::new()
-            } else {
-                format!("; it has {}", known.join(", "))
-            };
-            return Err(format!("{} has no setting {extra:?}{has}", self.name));
+            let known = known.join(", ");
+            return Err(format!("{} has no setting {extra:?}; it has {known}", self.name));
         }
         let mut read = BTreeMap::new();
-        for setting in self.settings {
+        let mut formula = None;
+        for setting in settings() {
             match layer.settings.get(setting.key) {
+                Some(value) if setting.allows == Allows::Formula => {
+                    let text = value.as_str().ok_or("value: write a formula, in quotes")?;
+                    formula = Some(Formula::read(text, layer.of.list())?);
+                }
                 Some(value) => drop(read.insert(setting.key, setting.read(value)?)),
                 None if setting.required => {
                     return Err(format!("{} needs {:?}", self.name, setting.key))
@@ -220,7 +330,10 @@ impl Kind {
         if read.get("min_bars") > read.get("window") {
             return Err("min_bars is more than window".into());
         }
-        Ok(Settings(read))
+        if self.name == "wilder_mean" && read["history"] < read["window"] {
+            return Err("history is less than window".into());
+        }
+        Ok(Settings(read, formula))
     }
 }
 
@@ -235,6 +348,15 @@ impl Setting {
                 Some(f) if f > 0.0 && f <= 0.5 => return Ok(f),
                 _ => "a number above 0, up to 0.5".into(),
             },
+            Allows::Fraction => match value.as_f64() {
+                Some(f) if f > 0.0 && f <= 1.0 => return Ok(f),
+                _ => "a number above 0, up to 1".into(),
+            },
+            Allows::Width => match value.as_u64() {
+                Some(bits @ (32 | 64)) => return Ok(bits as f64),
+                _ => "32 or 64".into(),
+            },
+            Allows::Formula => unreachable!("read by the kind"),
             Allows::Word(word) if value == word => return Ok(1.0),
             Allows::Word(word) => format!("\"{word}\", or leave it out"),
             Allows::Number => match value.as_f64() {
@@ -259,6 +381,15 @@ impl Settings {
         self.0[key]
     }
 
+    /// Whether results are rounded to 32 bits.
+    pub fn narrow(&self) -> bool {
+        self.0.get("width") == Some(&32.0)
+    }
+
+    pub fn formula(&self) -> &Formula {
+        self.1.as_ref().expect("checked")
+    }
+
     pub fn together(&self) -> bool {
         self.0.contains_key("symbols")
     }
@@ -269,7 +400,7 @@ impl Settings {
 
     /// How many bars before a value's own bar go into it.
     pub fn lookback(&self) -> usize {
-        let with_own = self.whole("window").or(self.whole("history"));
+        let with_own = self.whole("window").max(self.whole("history"));
         self.whole("bars").or(with_own.map(|n| n - 1)).unwrap_or(0)
     }
 }

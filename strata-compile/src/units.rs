@@ -18,14 +18,18 @@ pub fn duration(text: &str) -> Result<u64, String> {
     Ok(u64::from(count) * unit)
 }
 
-/// "every 30m [from open+6m] [to close-10m]" or "daily at close+5m".
+/// "every 30m [from open+6m] [to close-10m]", "daily at close+5m" or "every 5 sessions at close+5m".
 pub fn schedule(text: &str) -> Result<(), String> {
     let wrong = |why: &str| {
-        format!("decide = {text:?}: {why}; write \"every 30m from open+6m to close-10m\" or \"daily at close+5m\"")
+        format!("decide = {text:?}: {why}; write \"every 30m from open+6m to close-10m\" \"daily at close+5m\" or \"every 5 sessions at close+5m\"")
     };
     let words: Vec<&str> = text.split(' ').collect();
     match words.as_slice() {
         ["daily", "at", when] => anchor(when).map_err(|e| wrong(&e)),
+        ["every", count, "sessions", "at", when] => match count.parse::<u16>() {
+            Ok(2..=250) => anchor(when).map_err(|e| wrong(&e)),
+            _ => Err(wrong("use 2 to 250 sessions")),
+        },
         ["every", step, rest @ ..] => {
             duration(step).map_err(|e| wrong(&e))?;
             let anchors: &[&str] = match rest {
@@ -108,12 +112,23 @@ mod tests {
 
     #[test]
     fn schedules() {
-        for good in ["every 5m", "every 30m from open+6m to close-10m", "daily at close+5m"] {
+        for good in [
+            "every 5m",
+            "every 30m from open+6m to close-10m",
+            "daily at close+5m",
+            "every 5 sessions at close+5m",
+        ] {
             assert_eq!(schedule(good), Ok(()));
         }
-        for bad in
-            ["", "hourly", "every 5m from noon", "daily at open+", "every 5m to close from open"]
-        {
+        for bad in [
+            "",
+            "hourly",
+            "every 5m from noon",
+            "daily at open+",
+            "every 5m to close from open",
+            "every 1 sessions at open",
+            "every 5 sessions",
+        ] {
             assert!(schedule(bad).is_err(), "{bad}");
         }
     }

@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use serde_json::Value;
-use strata::{build, Feed, Forest, Outcome};
+use strata::{build, build_with, Feed, Forest, Outcome, Widths};
 
 const NAN: f64 = f64::NAN;
 
@@ -181,4 +181,188 @@ fn data_that_does_not_match_the_pipes_is_refused() {
         let found = found.unwrap_err();
         assert!(found.contains(message), "{found}");
     }
+}
+
+/// Layers `v` and `w` on one pipe that keeps its gaps, and the weights held now.
+fn keep(layers: &str, rows: &[[f64; 3]], held: [f64; 3]) -> Outcome {
+    let recipe = format!(
+        "name = \"t\"\ndecide = \"every 5 sessions at close+5m\"\noutput.weights = \"w\"\n\
+         pipes.p = {{ fields = [\"x\"], per = \"symbol\", every = \"1D\", gaps = \"keep\" }}\n\
+         pipes.now = {{ fields = [\"weight\"], per = \"symbol\", every = \"irregular\", \
+         from = \"portfolio\" }}\n[layers]\n{layers}\n"
+    );
+    let symbols = ["A", "B", "C"].map(String::from).to_vec();
+    let model = build(&recipe, &BTreeMap::new(), symbols, "2024-06-28").unwrap();
+    let x = rows.concat();
+    let feed = |rows, name: &str, values| Feed {
+        rows,
+        fields: BTreeMap::from([(name.to_string(), values)]),
+        session: &[],
+    };
+    let feeds = BTreeMap::from([
+        ("p".to_string(), feed(rows.len(), "x", &x[..])),
+        ("now".to_string(), feed(1, "weight", &held[..])),
+    ]);
+    model.run(&feeds).unwrap()
+}
+
+const BOOK: &str = "raw = { type = \"formula\", of = [\"v\", \"now.weight\"], \
+     value = \"abs(v) + 0 * now.weight\" }\n\
+     w = { type = \"capped\", of = \"raw\", cap = 1.0 }";
+
+fn kept(definition: &str, rows: &[[f64; 3]]) -> Vec<f64> {
+    keep(&format!("v = {{ {definition} }}\n{BOOK}"), rows, [0.0; 3]).layers["v"].clone()
+}
+
+#[test]
+fn with_gaps_kept_every_symbol_has_the_same_bars() {
+    let rows = [[1.0, 10.0, NAN], [2.0, NAN, 7.0], [4.0, 40.0, 5.0]];
+    same(&kept(r#"type = "lag", of = "p.x", bars = 1"#, &rows), &[2.0, NAN, 7.0]);
+    same(&kept(r#"type = "return", of = "p.x", bars = 2"#, &rows), &[3.0, 3.0, NAN]);
+    same(
+        &kept(r#"type = "rolling_max", of = "p.x", window = 3, min_bars = 2"#, &rows),
+        &[4.0, 40.0, 7.0],
+    );
+    same(
+        &kept(r#"type = "rolling_min", of = "p.x", window = 3, min_bars = 2"#, &rows),
+        &[1.0, 10.0, 5.0],
+    );
+    same(
+        &kept(r#"type = "rolling_median", of = "p.x", window = 3, min_bars = 2"#, &rows),
+        &[2.0, 25.0, 6.0],
+    );
+}
+
+#[test]
+fn layers_that_compare_symbols_can_be_looked_back_over() {
+    let rows = [[1.0, 3.0, NAN], [2.0, 6.0, 4.0], [5.0, 5.0, 2.0]];
+    let layers = |kind: &str| {
+        format!(
+            "m = {{ type = \"{kind}\", of = \"p.x\" }}\n\
+             before = {{ type = \"lag\", of = \"m\", bars = 1 }}\n\
+             v = {{ type = \"formula\", of = [\"p.x\", \"before\"], value = \"0 * p.x + before\" }}\n{BOOK}"
+        )
+    };
+    let before = |kind| keep(&layers(kind), &rows, [0.0; 3]).layers["before"].clone();
+    same(&before("market_mean"), &[4.0]);
+    same(&before("market_sum"), &[12.0]);
+    same(&before("market_std"), &[(8f64 / 3.0).sqrt()]);
+    same(&before("place"), &[3.0, 1.0, 2.0]);
+    same(&before("rank_share"), &[1.0 / 3.0, 1.0, 2.0 / 3.0]);
+    same(&kept(r#"type = "place", of = "p.x""#, &rows), &[1.0, 2.0, 3.0]);
+    same(&kept(r#"type = "rank_share", of = "p.x""#, &rows), &[2.5 / 3.0, 2.5 / 3.0, 1.0 / 3.0]);
+    same(&kept(r#"type = "market_quantile", of = "p.x", share = 0.25"#, &rows), &[3.5]);
+}
+
+#[test]
+fn lines_and_averages_that_fade() {
+    // A = 1 + 2 * B until the last bar, where it is 3 above the line.
+    let rows = [[3.0, 1.0, 1.0], [5.0, 2.0, 1.0], [9.0, 4.0, 1.0], [11.0, 5.0, 1.0]];
+    let line = "m = { type = \"market_sum\", of = \"p.x\" }\n";
+    let run = |kind: &str, window: usize| {
+        let v = format!("v = {{ type = \"{kind}\", of = [\"p.x\", \"m\"], window = {window} }}");
+        keep(&format!("{line}{v}\n{BOOK}"), &rows, [0.0; 3]).layers["v"].clone()
+    };
+    // The sums are 5, 8, 14 and 17: A rises by 2/3 of them, B by 1/3 and C not at all.
+    same(&run("rolling_beta", 4), &[2.0 / 3.0, 1.0 / 3.0, 0.0]);
+    same(&run("rolling_residual", 4), &[0.0, 0.0, 0.0]);
+    same(&run("rolling_beta", 5), &[NAN, NAN, NAN]);
+    let wilder = kept(r#"type = "wilder_mean", of = "p.x", window = 2, history = 4"#, &rows);
+    same(&wilder, &[8.75, 3.875, 1.0]); // 4, then half of each new value: 6.5, 8.75
+    let std = kept(r#"type = "ewm_std", of = "p.x", window = 2, decay = 0.5"#, &rows);
+    same(&std, &[8f64.sqrt() / 3.0, 2f64.sqrt() / 3.0, 0.0]);
+}
+
+#[test]
+fn a_drawdown_starts_from_the_oldest_level() {
+    let rows = [[-0.9, 0.0, 0.1], [0.5, 0.0, 0.1], [-0.2, -0.5, 0.1]];
+    same(&kept(r#"type = "drawdown", of = "p.x", window = 3"#, &rows), &[-0.2, -0.5, 0.0]);
+}
+
+#[test]
+fn what_is_held_stays_until_it_drops_far_enough() {
+    let layers = "in = { type = \"formula\", of = \"p.x\", value = \"if(p.x > 0, 0.34, nan)\" }\n\
+        enter = { type = \"market_mean\", of = \"in\" }\n\
+        v = { type = \"keep_top\", of = [\"p.x\", \"now.weight\", \"enter\", \"stay\"] }\n\
+        stay = { type = \"formula\", of = \"enter\", value = \"2 * enter\" }\n\
+        w = { type = \"capped\", of = \"v\", cap = 1.0 }";
+    let rows = [[3.0, 2.0, 1.0]];
+    same(&keep(layers, &rows, [0.0; 3]).layers["v"], &[1.0, 0.0, 0.0]);
+    let out = keep(layers, &rows, [0.0, 0.5, 0.5]);
+    same(&out.layers["v"], &[1.0, 1.0, 0.0]);
+    same(&out.weights, &[0.5, 0.5, 0.0]);
+    // Nothing below its limit, and no value means out.
+    same(&keep(layers, &[[NAN, 2.0, 1.0]], [1.0, 0.0, 0.0]).layers["v"], &[0.0; 3]);
+    let least = layers.replace("\"stay\"]", "\"stay\"], min_enter = 2");
+    same(&keep(&least, &rows, [0.0; 3]).layers["v"], &[1.0, 1.0, 0.0]);
+}
+
+#[test]
+fn weights_are_capped_and_small_changes_left_alone() {
+    let capped = |settings: &str, x: [f64; 3]| {
+        let w = format!(
+            "v = {{ type = \"formula\", of = [\"p.x\", \"now.weight\"], value = \"p.x + 0 * now.weight\" }}\n\
+             w = {{ type = \"capped\", of = \"v\", {settings} }}"
+        );
+        keep(&w, &[x], [0.0; 3]).weights
+    };
+    same(&capped("cap = 0.5", [8.0, 1.0, 1.0]), &[0.5, 0.25, 0.25]);
+    same(&capped("cap = 0.3", [8.0, 1.0, 1.0]), &[0.3, 0.3, 0.3]);
+    same(&capped("cap = 0.6", [8.0, NAN, -1.0]), &[0.6, 0.0, 0.0]);
+    same(&capped("cap = 0.1, min_symbols = 3", [3.0, NAN, 1.0]), &[0.5, 0.0, 0.5]);
+    same(&capped("cap = 0.5", [0.0, 0.0, NAN]), &[0.0, 0.0, 0.0]);
+
+    let lazy = "new = { type = \"capped\", of = \"p.x\", cap = 1.0 }\n\
+        w = { type = \"rebalance\", of = [\"new\", \"now.weight\"], least = 0.02 }";
+    let x = [[0.5, 0.5, 0.0]];
+    same(&keep(lazy, &x, [0.51, 0.49, 0.0]).weights, &[0.51, 0.49, 0.0]);
+    same(&keep(lazy, &x, [0.53, 0.47, 0.0]).weights, &[0.5, 0.5, 0.0]);
+    same(&keep(lazy, &x, [0.5, 0.49, 0.01]).weights, &[0.5, 0.5, 0.0]);
+}
+
+#[test]
+fn a_budget_can_come_from_another_layer() {
+    let layers = "half = { type = \"formula\", of = \"top\", value = \"top / 4\" }\n\
+        top = { type = \"market_quantile\", of = \"p.x\", share = 1.0 }\n\
+        v = { type = \"formula\", of = [\"p.x\", \"now.weight\"], value = \"p.x + 0 * now.weight\" }\n\
+        w = { type = \"capped\", of = [\"v\", \"half\"], cap = 0.4 }";
+    same(&keep(layers, &[[2.0, 1.0, 1.0]], [0.0; 3]).weights, &[0.25, 0.125, 0.125]);
+}
+
+#[test]
+fn a_layer_can_round_its_results_to_32_bits() {
+    let rows = [[1.0, 1.0 + 1e-9, 0.1]];
+    let places = |width: &str| {
+        let layers = format!(
+            "narrow = {{ type = \"formula\", of = \"p.x\", value = \"p.x\"{width} }}\n\
+             v = {{ type = \"rank_share\", of = \"narrow\" }}\n{BOOK}"
+        );
+        keep(&layers, &rows, [0.0; 3]).layers
+    };
+    same(&places("")["v"], &[2.0 / 3.0, 1.0, 1.0 / 3.0]);
+    same(&places(", width = 64")["v"], &[2.0 / 3.0, 1.0, 1.0 / 3.0]);
+    same(&places(", width = 32")["v"], &[2.5 / 3.0, 2.5 / 3.0, 1.0 / 3.0]);
+    assert_eq!(places(", width = 32")["narrow"][2], f64::from(0.1f32));
+}
+
+#[test]
+fn widths_can_be_chosen_when_compiling() {
+    let recipe = "name = \"t\"\ndecide = \"every 1m\"\noutput.weights = \"w\"\n\
+         pipes.p = { fields = [\"x\"], per = \"symbol\", every = \"1m\" }\n[layers]\n\
+         a = { type = \"log\", of = \"p.x\" }\nb = { type = \"log\", of = \"a\", width = 64 }\n\
+         w = { type = \"long_short\", of = \"b\", fraction = 0.4 }";
+    let compile = |all, layers: &[(&str, u64)]| {
+        let layers = layers.iter().map(|(name, bits)| (name.to_string(), *bits)).collect();
+        let symbols = vec!["A".to_string(), "B".to_string()];
+        build_with(recipe, &BTreeMap::new(), symbols, "2024-06-28", &Widths { all, layers })
+    };
+    let width = |all, layers: &[(&str, u64)]| {
+        let model = strata::Model::from_bytes(&compile(all, layers).unwrap().to_bytes()).unwrap();
+        ["a", "b"].map(|name| model.recipe().layers[name].settings.get("width").cloned())
+    };
+    assert_eq!(width(None, &[]), [None, Some(64.into())]);
+    assert_eq!(width(Some(32), &[]), [Some(32.into()), Some(64.into())]);
+    assert_eq!(width(Some(64), &[("b", 32)]), [Some(64.into()), Some(32.into())]);
+    assert!(compile(None, &[("c", 32)]).unwrap_err().to_string().contains("no layer \"c\""));
+    assert!(compile(Some(16), &[]).unwrap_err().to_string().contains("use 32 or 64"));
 }

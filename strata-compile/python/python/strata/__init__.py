@@ -23,6 +23,7 @@ def build(
     universe: Sequence[str],
     through: str,
     data: Mapping[str, Any] | None = None,
+    width: int | Mapping[str, int] | None = None,
 ) -> Model:
     """Compile a model.
 
@@ -30,6 +31,9 @@ def build(
     the last day of training data. ``data`` holds what the layers were trained to, by name: a
     LightGBM model, a PyTorch module, the result of ``linear``, or the text or ONNX bytes that
     such a model was saved as.
+
+    ``width`` rounds results to 32 bits: ``32`` for every layer that has no width of its own in
+    the recipe, or ``{"layer": 32}`` for some. Otherwise they keep 64.
     """
     text = recipe if isinstance(recipe, str) else json.dumps(recipe)
     trained = {}
@@ -39,7 +43,8 @@ def build(
 
             given = export(name, given, _read(recipe), len(universe))
         trained[name] = _to_bytes(name, given)
-    return _build(text, list(universe), str(through), trained)
+    every, some = (None, dict(width)) if isinstance(width, Mapping) else (width, {})
+    return _build(text, list(universe), str(through), trained, every, some)
 
 
 def linear(
