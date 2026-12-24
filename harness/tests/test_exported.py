@@ -78,6 +78,12 @@ def last(engine, kind="decide"):
     return (found[0]["at"][11:16], found[0]["status"], found[0]["detail"]) if found else None
 
 
+def untouched(engine, before, orders):
+    """No new orders. Shares may move in the last digit when a fetch rounds prices differently."""
+    same = engine.broker.account().positions == pytest.approx(before, rel=1e-9)
+    return same and len(engine.store.rows("orders", engine.key)) == orders
+
+
 def held(engine):
     return {s for s, q in engine.broker.account().positions.items() if q}
 
@@ -126,10 +132,11 @@ def test_a_decision_waits_for_data_and_then_leaves_the_portfolio_alone(tmp_path)
 
     engine.run_due(Clock("2024-06-03 14:36Z"))
     before = engine.broker.account().positions
+    orders = len(engine.store.rows("orders", engine.key))
     Bars.lost = dict.fromkeys(SYMBOLS, "2024-06-03 14:55Z")
     assert engine.run_due(Clock("2024-06-03 15:01Z")) is False
     engine.run_due(Clock("2024-06-03 15:12Z"))
-    assert last(engine)[:2] == ("15:00", "missed") and engine.broker.account().positions == before
+    assert last(engine)[:2] == ("15:00", "missed") and untouched(engine, before, orders)
 
 
 @pytest.mark.parametrize("rule", ["skip_symbol", "skip_decision"])
@@ -143,7 +150,7 @@ def test_without_any_data_the_portfolio_is_left_alone(tmp_path, rule):
     assert engine.run_due(Clock("2024-06-03 14:31Z"))
     engine.run_due(Clock("2024-06-03 14:36Z"))
     assert last(engine) == ("14:30", "held", "bars: no data for every symbol")
-    assert engine.broker.account().positions == before and len(before) == 2
+    assert len(before) == 2 and untouched(engine, before, orders=2)
 
 
 @pytest.mark.parametrize("rule", ["", "skip_symbol", "skip_decision"])
