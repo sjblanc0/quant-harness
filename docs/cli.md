@@ -1,0 +1,144 @@
+# Command-line reference
+
+```
+strata COMMAND [OPTIONS]
+```
+
+Most commands accept `-w`, `--workspace DIR` to select a location. See
+[File locations](configuration.md#file-locations) for the default. Run `strata COMMAND --help` for
+details.
+
+## Setup
+
+### `strata new DIR`
+
+Create a workspace with example models and deployments.
+
+### `strata init`
+
+Create the user configuration, or the system configuration if run as root. Existing files are not
+changed.
+
+## Models
+
+### `strata compile RECIPE`
+
+Compile a [recipe](strata-format.md#recipes) into a `.strata` file.
+
+| Option | Description |
+|---|---|
+| `--universe FILE` | Text file of symbols, separated by whitespace. Required |
+| `--through DATE` | Last day of training data, as `YYYY-MM-DD`. Required |
+| `--data NAME=FILE` | [Trained data](strata-format.md#trained-data) for a layer. Repeatable |
+| `--width [LAYER=]BITS` | [Numeric width](strata-format.md#numeric-width), 32 or 64. Repeatable |
+| `-o`, `--out FILE` | Output file. Default: the recipe name with the extension `.strata` |
+
+### `strata layers`
+
+List the available layer types.
+
+### `strata show MODEL`
+
+Validate and describe a model. `MODEL` is an installed model, a file, or a directory of versions.
+
+| Option | Description |
+|---|---|
+| `--json` | Print the full description as JSON |
+
+### `strata install FILE`
+
+Install a compiled model for the current user, or for the system if run as root. An installed model
+of the same name is replaced.
+
+| Option | Description |
+|---|---|
+| `--as NAME` | Install under a different name |
+
+### `strata uninstall NAME`
+
+Remove an installed model. Fails if a deployment in the same location uses it.
+
+### `strata models`
+
+List installed models.
+
+## Running
+
+### `strata backtest NAME`
+
+Backtest a deployment.
+
+| Option | Default | Description |
+|---|---|---|
+| `--start DATE` | `2015-01-01` | First day |
+| `--end DATE` | yesterday | Last day |
+| `--by PERIOD` | `year` | Breakdown by `year`, `quarter`, `month` or `week` |
+
+### `strata up [NAME...]`
+
+Start the daemon for the given deployments, or for all of them.
+
+| Option | Description |
+|---|---|
+| `-d`, `--detach` | Run in the background |
+| `--live` | Allow deployments with `mode = "live"` |
+
+### `strata down`
+
+Stop the daemon after it finishes the current operation. Positions are not closed.
+
+### `strata tick [NAME...]`
+
+Run all due events and exit. Use this with cron as an alternative to the daemon. Accepts `--live`.
+
+### `strata halt NAME`
+
+Stop a deployment from trading and cancel its open orders. Positions are not closed.
+
+| Option | Description |
+|---|---|
+| `--reason TEXT` | Reason shown in the log |
+
+### `strata resume NAME`
+
+Resume a halted deployment. Drawdown is measured from the current equity.
+
+## Monitoring
+
+### `strata status`
+
+Show the daemon state and a summary of each deployment.
+
+### `strata log NAME`
+
+Show recent events of a deployment. `-n COUNT` sets the number of events (default 20).
+
+### `strata replay NAME`
+
+Rerun a recorded decision of a Strata model and compare the result. See
+[Replaying decisions](operations.md#replaying-decisions).
+
+| Option | Description |
+|---|---|
+| `--at TIME` | Use the last decision up to this time. Default: the most recent |
+| `--symbol SYMBOL` | Show the value of every layer for one symbol |
+| `--csv FILE` | Write all layer values and weights to a file |
+| `--all` | Check every recorded decision |
+
+### `strata ui`
+
+Serve the web dashboard on `127.0.0.1`. `--port PORT` sets the port (default 8788).
+
+## Versions
+
+### `strata versions NAME`
+
+List the stored model versions of a deployment.
+
+### `strata rollback NAME`
+
+Activate an earlier model version. `--to VERSION` selects it (default: the previous one).
+
+### `strata refit NAME`
+
+Refit now, outside the schedule.

@@ -1,15 +1,14 @@
 # Refitting
 
-Some models have to be trained again as the market moves. In the harness, training is a part you
-plug in: something with a `fit` method that looks at the data and returns a new model. The harness
-decides when to call it, puts the result in charge, and keeps the old ones for a while.
+Models can be retrained on a schedule. The harness runs the fit, activates the result and keeps
+earlier versions for rollback.
 
-```
-schedule ──> fit(ctx) ──> new fitted model ──> in charge from the next decision
-                              └─ the last few are kept, older ones are deleted
-```
+This page covers Python models. For compiled models, see
+[Updating a model](deploying-models.md#updating-a-model).
 
-## The simple way: the model trains itself
+## Training within the model
+
+Define a `refit` schedule and a `fit` method:
 
 ```python
 from strata_harness import Model, daily, monthly
@@ -27,20 +26,20 @@ class MyModel(Model):
         return weights_from(ctx.fitted, ctx.history("close", 60))
 ```
 
-`fit` sees prices and tables up to `ctx.now`, and never the portfolio. Return what `decide` needs:
-coefficients, a tree model, a dictionary of several models, or a network's weights as bytes.
+`fit` can access prices and tables up to `ctx.now`, but not the portfolio. It can return any object
+that Python can pickle.
 
-If the result is slow to unpack, such as a large tree model, do that in `load`. It runs once when a
-model takes charge, and what it returns becomes `ctx.fitted`:
+If the result is expensive to unpack, define `load`. It runs once when a version is activated, and its
+return value becomes `ctx.fitted`:
 
 ```python
     def load(self, fitted):
         return parse(fitted)
 ```
 
-## Plugging in a trainer
+## Using a separate trainer
 
-Keep training apart from trading, and swap it in the settings without touching the model:
+A trainer is a class with a `fit` method, selected in the deployment:
 
 ```python
 # models/train.py
@@ -65,48 +64,51 @@ keep = 5            # how many fitted models to hold on to (5 is the default)
 years = 8           # everything else goes to the trainer
 ```
 
-A trainer can do anything that ends in an object: train here, start a job on a bigger machine and
-wait for it, or download the result. Backtests call the same trainer on the same schedule.
+A trainer can also start a remote job or download a result. Backtests call the trainer on the same
+schedule.
 
-## What happens on refit day
+## Execution
 
-1. The fit starts in the background with the data known at that moment.
-2. A decision due soon after waits for it, for up to `grace` (10 minutes unless you change it).
-3. If training takes longer, the decision goes ahead with the current model. The new one takes over
-   when it is ready. Training never costs you a decision.
-4. If training fails, the current model stays in charge and the failure is in `strata log`.
+1. The fit starts in the background, using data available at that time.
+2. A decision due during the fit waits for it, for up to `grace`.
+3. If the fit takes longer, the decision uses the current version. The new version is activated when it
+   is ready.
+4. If the fit fails, the current version stays active and the error is logged.
 
-A backtest assumes that the new model is ready at once. If yours trains for an hour, schedule
-`refit` that much earlier than the decision that should use it, so that both tell the same story.
+A new deployment fits once at startup and does not trade until the fit succeeds.
 
-To refuse a bad model, check it in `fit` and raise an error:
+Backtests assume that a fit completes instantly. If a fit takes an hour, schedule it at least an hour
+before the decision that depends on it.
+
+## Validating a fit
+
+To reject a result, raise an exception in `fit`. The current version stays active:
 
 ```python
     def fit(self, ctx):
         model = train(...)
         if score(model, recent) < 0:
-            raise ValueError("worse than nothing on recent data; keeping the current model")
+            raise ValueError("validation failed")
         return model
 ```
 
-A new deployment trains once when it first starts, and does not trade before that succeeds.
-
-## Old models
+## Versions and rollback
 
 ```sh
-strata versions NAME      # every version kept, and which is in charge
-strata rollback NAME      # go back to the one before (or --to VERSION)
-strata refit NAME         # train now, outside the schedule
+strata versions NAME
+strata rollback NAME
+strata refit NAME
 ```
 
-A rollback takes effect at the next decision and lasts until a refit brings a model
-that differs from the newest one. Raise `keep` for a
-longer history. Models are stored in `strata.db`, so many large ones make it grow.
+`rollback` activates the previous version, or the one given with `--to`. It takes effect at the next
+decision and lasts until a refit produces a new version.
 
-## Several layers with their own schedules
+The number of versions is set by `keep` in `[refit]`. Versions are stored in `strata.db`.
 
-One deployment has one refit schedule. For layers that retrain at different times, let one trainer
-run on the most frequent schedule and keep the slower layers from last time:
+## Different schedules for components
+
+A deployment has one refit schedule. To train components at different intervals, schedule the most
+frequent one and reuse the others:
 
 ```python
 class LayeredTrainer:
@@ -122,10 +124,4 @@ class LayeredTrainer:
         return {"regime": self.regime, "ranker": train_ranker(ctx)}  # fast layer: weekly
 ```
 
-After a restart the slow layer is trained again, since the trainer itself is not saved.
-
-## Models trained somewhere else
-
-If a research project already trains the model on its own schedule, do not move the training here.
-Export each trained version as a [`.strata` file](strata-models.md); the harness picks up the newest and
-runs it.
+The state of a trainer is not saved. After a restart, all components are trained again.

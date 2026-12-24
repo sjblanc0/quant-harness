@@ -1,0 +1,208 @@
+# Configuration
+
+## File locations
+
+| | User | System (root) | Workspace |
+|---|---|---|---|
+| Settings | `~/.config/strata/config.toml` | `/etc/strata/config.toml` | `config.toml` |
+| Deployments | `~/.config/strata/deployments/` | `/etc/strata/deployments/` | `deployments/` |
+| Installed models | `~/.config/strata/models/` | `/etc/strata/models/` | `models/` |
+| Records and logs | `~/.local/state/strata/` | `/var/lib/strata/` | `.strata/` |
+| Created by | `strata init` | `sudo strata init` | `strata new DIR` |
+
+Commands select a location in this order:
+
+1. The directory given with `-w`
+2. The system location, if run as root
+3. The current directory, if it contains `deployments/`
+4. The user location
+
+## Deployment files
+
+Each `deployments/*.toml` file defines one deployment. The file name without its extension is the
+deployment name.
+
+```toml
+model = "models.mine:MyModel"
+symbols = ["SPY", "TLT"]
+mode = "paper"
+calendar = "XNYS"
+grace = "10m"
+
+[params]
+lookback = 60
+
+[data]
+use = "alpaca"
+freq = "1D"
+
+[broker]
+use = "alpaca"
+
+[limits]
+max_gross = 1.0
+max_weight = 0.3
+max_drawdown = 0.15
+
+[refit]
+keep = 5
+
+[tables.sentiment]
+path = "data/sentiment.parquet"
+```
+
+### Top-level settings
+
+| Key | Default | Description |
+|---|---|---|
+| `model` | required | See [Model](#model) |
+| `symbols` | required for Python models | List of symbols, or the path of a text file. Strata models provide their own |
+| `mode` | `"paper"` | `"paper"` or `"live"` |
+| `calendar` | `"XNYS"` | Name of an [exchange_calendars](https://github.com/gerrymanoim/exchange_calendars) calendar, or `"24/7"` |
+| `cash` | `100000` | Starting cash of the simulated broker |
+| `grace` | `"10m"` | Maximum delay of a decision. Later decisions are skipped |
+| `record` | `200` | Number of decisions of a Strata model kept for `strata replay` |
+
+### Model
+
+| Value | Meaning |
+|---|---|
+| `"package.module:Class"` | A Python class, from the workspace or an installed package |
+| `"day-1"` | An [installed model](#installed-models) |
+| `"models/day-1"` | A directory of [model versions](deploying-models.md#versioned-directories) |
+| `"path/to/file.strata"` | A single file |
+
+### `[params]`
+
+Constructor arguments for a Python model. Not supported for Strata models.
+
+### `[data]`
+
+Prices used to trade and value the portfolio.
+
+| `use` | Options | Description |
+|---|---|---|
+| `"synthetic"` (default) | `freq`, `seed` | Generated prices |
+| `"parquet"` | `path`, `freq` | Parquet file or directory |
+| `"alpaca"` | `freq`, `feed`, `live` | Alpaca market data. `feed` is `"iex"` (default) or `"sip"` |
+| `"package.module:Class"` | Passed to the constructor | [Custom data source](extending.md#data-sources) |
+
+`freq` is `"1D"` by default. Alpaca also supports `1m`, `5m`, `10m`, `15m` and `30m`.
+
+### `[feeds.NAME]`
+
+Connects a feed to the pipe `NAME` of a Strata model. See
+[Connecting feeds](deploying-models.md#connecting-feeds).
+
+### `[broker]`
+
+| `use` | Options | Description |
+|---|---|---|
+| `"sim"` (default) | | Simulated broker |
+| `"alpaca"` | `fractional` | Alpaca paper or live account, depending on `mode` |
+| `"package.module:Class"` | Passed to the constructor | [Custom broker](extending.md#brokers) |
+
+### `[costs]`
+
+Costs of backtests and the simulated broker.
+
+| Key | Default | Description |
+|---|---|---|
+| `bps` | `5` | Cost per trade, in basis points of traded value |
+| `borrow` | `0.01` | Annual cost of short positions |
+
+### `[limits]`
+
+| Key | Default | Description |
+|---|---|---|
+| `max_gross` | `1.0` | Maximum sum of absolute weights |
+| `max_weight` | none | Maximum absolute weight of any symbol |
+| `max_drawdown` | none | Halts the deployment when equity falls this far below its peak |
+| `min_order` | `1.0` | Minimum order value. Smaller orders are skipped |
+
+A decision that exceeds `max_gross` or `max_weight` is rejected as a whole.
+
+### `[refit]`
+
+| Key | Default | Description |
+|---|---|---|
+| `keep` | `5` | Number of model versions to keep |
+| `at` | `"open-45m"` | Strata models: when to check for a new version each day |
+| `use` | none | Python models: a [trainer](refitting.md#using-a-separate-trainer). Other keys are passed to it |
+
+### `[tables.NAME]`
+
+An additional dataset for Python models. Set `path` to a Parquet file, or `use` to a function that
+returns a DataFrame. See [Tables](extending.md#tables).
+
+## Shared settings
+
+`config.toml` sets defaults for all deployments in its location. All settings are optional.
+
+```toml
+[defaults]
+calendar = "XNYS"
+grace = "10m"
+record = 200
+
+[defaults.data]
+use = "alpaca"
+freq = "1m"
+
+[defaults.limits]
+max_gross = 1.0
+max_drawdown = 0.25
+
+[ui]
+port = 8788
+```
+
+| Table | Supported keys |
+|---|---|
+| `[defaults]` | `calendar`, `cash`, `grace`, `record`, and the tables `data`, `broker`, `costs` and `limits` |
+| `[ui]` | `port` |
+
+`mode` cannot be set here. Live trading must be enabled for each deployment.
+
+### Precedence
+
+Settings are read in this order. Later files override earlier ones, key by key:
+
+1. `/etc/strata/config.toml`
+2. `~/.config/strata/config.toml`
+3. `config.toml` in the workspace
+4. The deployment file
+
+If a file selects a different `use` for a table, options of that table from earlier files are
+discarded. System deployments read only `/etc/strata/config.toml`.
+
+Shared limits are defaults. A deployment can override them.
+
+## Installed models
+
+`strata install` checks a `.strata` file and copies it to the `models/` directory of the selected
+location. Deployments refer to it by name:
+
+```sh
+strata install day-1.strata
+```
+
+```toml
+model = "day-1"
+```
+
+Names are resolved in the workspace, then the user location, then the system location. System
+deployments use only system models.
+
+User models are readable only by their owner. System models are readable by all users.
+
+## Environment variables
+
+| Variable | Description |
+|---|---|
+| `ALPACA_PAPER_KEY`, `ALPACA_PAPER_SECRET` | Credentials of the paper account, also used for market data |
+| `ALPACA_LIVE_KEY`, `ALPACA_LIVE_SECRET` | Credentials of the live account |
+| `XDG_CONFIG_HOME` | Overrides `~/.config` |
+| `XDG_STATE_HOME` | Overrides `~/.local/state` |
+
+Market data uses the live credentials if `[data]` sets `live = true`.

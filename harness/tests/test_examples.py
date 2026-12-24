@@ -39,8 +39,8 @@ def test_the_day_trader_is_flat_overnight_even_after_a_half_day():
     assert any(seen.values())
 
 
-def test_the_readme_deployment_is_valid(tmp_path):
-    text = (ROOT / "README.md").read_text().split("```toml\n")[1].split("```")[0]
+def test_the_documented_deployment_is_valid(tmp_path):
+    text = (ROOT / "docs" / "configuration.md").read_text().split("```toml\n")[1].split("```")[0]
     (tmp_path / "d.toml").write_text(text)
     d = Deployment.read(tmp_path / "d.toml")
     assert d.build_limits().max_weight == 0.3
@@ -48,7 +48,7 @@ def test_the_readme_deployment_is_valid(tmp_path):
 
 
 def test_the_first_model_guide_works(tmp_path):
-    text = (ROOT / "docs" / "your-first-model.md").read_text()
+    text = (ROOT / "docs" / "writing-models.md").read_text()
     for block, name in (("```python\n", "momentum.py"), ("```toml\n", "momentum.toml")):
         (tmp_path / name).write_text(text.split(block)[1].split("```")[0])
     d = Deployment.read(tmp_path / "momentum.toml")
