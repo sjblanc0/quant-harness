@@ -54,6 +54,7 @@ my-desk/
 - [Run a model trained in another project](docs/bundles.md)
 - [Refit models: trainers, versions, rolling back](docs/refitting.md)
 - [Run it for real: paper account, live, servers, trouble](docs/operating.md)
+- [Write a feed: your own data for a Strata model](docs/your-own-feed.md)
 - [Add a data source, broker or dataset](docs/extending.md)
 
 ## This repository

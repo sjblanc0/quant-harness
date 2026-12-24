@@ -27,7 +27,9 @@ class FeedError(ValueError):
 
 
 class Feed(Protocol):
-    """Where the values of a pipe come from. Any ``Source`` of bars is one too."""
+    """Where the values of a pipe come from. Write a class of this shape; there is no need to
+    inherit from it.
+    """
 
     freq: str  # "1D", a bar length such as "1m", or "irregular"
     fields: tuple[str, ...]  # what it can deliver
@@ -94,6 +96,14 @@ class Pipes:
 
 def _misfits(pipe: dict, connection: Connection) -> list[str]:
     feed, names = connection.feed, connection.names
+    if lacks := [a for a in ("freq", "fields", "fetch") if not hasattr(feed, a)]:
+        return [f"its feed {type(feed).__name__} has no {', '.join(lacks)}"]
+    if isinstance(feed.fields, str):
+        return [f"its feed's fields should be a list or tuple of names, not {feed.fields!r}"]
+    try:
+        step = _step(feed.freq)
+    except ValueError:
+        return [f"its feed's freq is {feed.freq!r}: use a bar length, 1D or irregular"]
     found = []
     if extra := sorted(set(names) - set(pipe["fields"])):
         found.append(f"it has no fields {extra} to rename")
@@ -101,7 +111,7 @@ def _misfits(pipe: dict, connection: Connection) -> list[str]:
         found.append(f"its feed has no {missing}, only {sorted(feed.fields)}")
     if (per := getattr(feed, "per", "symbol")) != pipe["per"]:
         found.append(f"it is per {pipe['per']}, but its feed is per {per}")
-    if _step(feed.freq) != _step(pipe["every"]):
+    if step != _step(pipe["every"]):
         found.append(f"it needs data every {pipe['every']}, but its feed has {feed.freq}")
     return found
 
@@ -121,6 +131,9 @@ class _Pipe:
     def fetch(self, start: pd.Timestamp, end: pd.Timestamp) -> pd.DataFrame:
         """The feed's rows, checked: time, known_at, symbol and the pipe's own field names."""
         rows = self.connection.feed.fetch(self.symbols, start, end)
+        if not isinstance(rows, pd.DataFrame):
+            what = type(rows).__name__
+            raise FeedError(f"the feed of pipe {self.name!r} returned {what}, not a DataFrame")
         theirs = [self.connection.names.get(f, f) for f in self.fields]
         needed = {"time", *theirs} | (set() if self.market else {"symbol"})
         if missing := sorted(needed - set(rows.columns)):

@@ -1,7 +1,10 @@
 """Feeds connected to the pipes of a real Strata model."""
 
 import json
+import re
 import sys
+import tomllib
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -305,31 +308,58 @@ def test_feeds_without_a_strata_model_are_refused_for_now(tmp_path):
         Deployment.read(path)
 
 
-def test_your_own_feed_is_a_class_in_your_workspace(tmp_path, monkeypatch):
+def changed(**attributes):
+    feed = Synthetic("5m")
+    vars(feed).update(attributes)
+    return feed
+
+
+@pytest.mark.parametrize(
+    ("feed", "message"),
+    [
+        (object(), "its feed object has no freq, fields, fetch"),
+        (changed(fields="close"), "not 'close'"),
+        (changed(freq="often"), "its feed's freq is 'often'"),
+    ],
+)
+def test_a_class_that_is_not_a_feed_is_refused(feed, message):
+    with pytest.raises(FeedError, match=f"pipe 'bars': .*{message}"):
+        connect(bars=feed)
+
+
+def test_a_feed_has_to_return_a_table():
+    with pytest.raises(FeedError, match="returned list, not a DataFrame"):
+        connect(bars=changed(fetch=lambda *_: [])).load(NOW, NOW)
+
+
+def test_the_guide_to_writing_a_feed_works(tmp_path, monkeypatch, capsys):
+    guide = (Path(__file__).parents[2] / "docs" / "your-own-feed.md").read_text()
+    code, trial = re.findall(r"```python\n(.*?)```", guide, re.S)
+    settings = tomllib.loads(re.search(r"```toml\n(.*?)```", guide, re.S)[1])
     monkeypatch.setattr("sys.path", list(sys.path))
-    filings().rows.to_csv(tmp_path / "filings.csv", index=False)
-    (tmp_path / "my_feeds.py").write_text("""
-import pandas as pd
+    monkeypatch.chdir(tmp_path)
+    Path("my_feeds.py").write_text(code)
+    filings().rows.rename(columns={"book": "bvps"}).to_csv("filings.csv", index=False)
+    model = strata.build(
+        """
+name = "m"
+decide = "daily at close+5m"
+pipes.bars = { fields = ["close"], per = "symbol", every = "1D" }
+pipes.fundamentals = { fields = ["book_value"], per = "symbol", every = "irregular" }
+layers.value = { type = "ratio", of = ["fundamentals.book_value", "bars.close"] }
+layers.book = { type = "long_short", of = "value", fraction = 0.34 }
+output.weights = "book"
+""",
+        universe=SYMBOLS,
+        through="2024-01-31",
+    )
+    model.save("model.strata")
 
-class Filings:
-    freq = "irregular"
-    fields = ("bvps",)
-
-    def __init__(self, path, scale=1.0):
-        self.path, self.scale = path, scale
-
-    def fetch(self, symbols, start, end):
-        rows = pd.read_csv(self.path, parse_dates=["time", "known_at"])
-        return rows.assign(bvps=rows["book"] * self.scale)
-""")
-    mine = {
-        "use": "my_feeds:Filings",
-        "path": "filings.csv",
-        "scale": 2,
-        "fields": {"book": "bvps"},
-    }
-    feeds = {"bars": {"use": "synthetic"}, "quotes": {"use": "synthetic"}, "filings": mine}
+    feeds = {"bars": {"use": "synthetic"}, **settings["feeds"]}
     deployment = Deployment("d", "x:Y", SYMBOLS, feeds=feeds, root=tmp_path)
-    pipes = deployment.build_pipes(json.loads(MODEL.describe()))
+    pipes = deployment.build_pipes(json.loads(model.describe()))  # finds it in the workspace
     pipes.load(NOW, NOW)
-    assert pipes.view(NOW)["filings"]["book"].tolist() == [[20, 40, 60]]
+    assert pipes.view(NOW)["fundamentals"]["book_value"].tolist() == [[10, 20, 30]]
+
+    exec(trial, {})
+    assert "[[11., 20., 30.]]" in capsys.readouterr().out

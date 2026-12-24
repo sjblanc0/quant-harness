@@ -152,8 +152,8 @@ refused as soon as it is read.
 A model sees only what was known at the time of a decision, in a backtest as in live trading. If the
 newest bar has not arrived, its values are missing: an older bar never takes its place.
 
-[Extending the harness](../docs/extending.md#a-feed) lists the built-in feeds and shows how to write
-your own.
+[Write a feed](../docs/your-own-feed.md) shows how to plug in your own data, and
+[Extending the harness](../docs/extending.md#a-feed) lists the built-in feeds.
 
 ## Running a model
 
