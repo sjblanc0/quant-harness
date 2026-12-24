@@ -7,7 +7,7 @@ In your workspace, `models/momentum.py`:
 ```python
 from dataclasses import dataclass
 
-from quant_harness import Model, weekly
+from strata_harness import Model, weekly
 
 
 @dataclass

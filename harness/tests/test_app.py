@@ -12,11 +12,11 @@ import pandas as pd
 import pytest
 from typer.testing import CliRunner
 
-from quant_harness import Calendar, daemon, daily
-from quant_harness.cli import app
-from quant_harness.config import ConfigError, Deployment, Workspace
-from quant_harness.store import Store
-from quant_harness.web import make_server
+from strata_harness import Calendar, daemon, daily
+from strata_harness.cli import app
+from strata_harness.config import ConfigError, Deployment, Workspace
+from strata_harness.store import Store
+from strata_harness.web import make_server
 
 LIVELY = """
 model = "models.example:AboveAverage"
@@ -94,7 +94,7 @@ def test_daemon_starts_trades_and_stops(ws):
     quick = LIVELY.replace("example:AboveAverage", "quick:Quick")
     write(ws, "quick", quick + "[data]\nuse = 'synthetic'\nfreq = '2s'")
     (ws.root / "models" / "quick.py").write_text(
-        "from quant_harness import Model, intraday\n"
+        "from strata_harness import Model, intraday\n"
         "class Quick(Model):\n"
         "    when = intraday('2s')\n"
         "    window = '10m'\n"

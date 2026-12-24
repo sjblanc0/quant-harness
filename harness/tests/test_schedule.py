@@ -1,7 +1,7 @@
 import pandas as pd
 import pytest
 
-from quant_harness import Calendar, daily, intraday, monthly, weekly
+from strata_harness import Calendar, daily, intraday, monthly, weekly
 
 CAL = Calendar()
 

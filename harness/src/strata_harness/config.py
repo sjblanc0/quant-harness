@@ -106,7 +106,7 @@ class Deployment:
             name, use = _newest(folder).model, partial(Bundles, folder)
         model = _make(load_object(name), self._paths(self.params), "params")
         if not isinstance(model, Model):
-            raise ConfigError(f"{name} is not a quant_harness.Model")
+            raise ConfigError(f"{name} is not a strata_harness.Model")
         if use:
             trainer = _make(load_object(use) if isinstance(use, str) else use, options, "refit")
             model.fit = trainer.fit

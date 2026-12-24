@@ -16,7 +16,7 @@ from .data import Market, StaleData
 from .model import Context, Model, Targets
 from .store import Store
 
-log = logging.getLogger("quant_harness")
+log = logging.getLogger("strata_harness")
 
 
 class MidBar(ValueError):

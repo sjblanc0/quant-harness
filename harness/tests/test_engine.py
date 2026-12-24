@@ -4,7 +4,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from quant_harness import (
+from strata_harness import (
     Calendar,
     Costs,
     Engine,
@@ -16,8 +16,8 @@ from quant_harness import (
     backtest,
     daily,
 )
-from quant_harness.engine import LimitBreached, MidBar
-from quant_harness.store import Store
+from strata_harness.engine import LimitBreached, MidBar
+from strata_harness.store import Store
 from tests.models import Broken, Fast, Greedy, Hold, Tilt
 
 CAL = Calendar()

@@ -5,10 +5,10 @@ import threading
 import pandas as pd
 import pytest
 
-from quant_harness import Model, daily
-from quant_harness.config import ConfigError, Deployment
-from quant_harness.data import StaleData
-from quant_harness.store import Store
+from strata_harness import Model, daily
+from strata_harness.config import ConfigError, Deployment
+from strata_harness.data import StaleData
+from strata_harness.store import Store
 from tests.test_engine import Clock, engine
 
 BEGIN = "2024-06-03 19:00Z"

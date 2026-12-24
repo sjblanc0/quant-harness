@@ -607,7 +607,7 @@ wheels = [
 ]
 
 [[package]]
-name = "quant-harness"
+name = "strata-harness"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [

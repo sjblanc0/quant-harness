@@ -5,7 +5,7 @@ Everything here uses made-up prices. No account, key or money is involved.
 ## Set up
 
 ```sh
-uv tool install git+https://github.com/sjblanc0/quant-harness
+uv tool install "git+https://github.com/sjblanc0/strata-harness#subdirectory=harness"
 harness new my-desk
 cd my-desk
 ```
@@ -14,7 +14,7 @@ Without [uv](https://docs.astral.sh/uv/), use Python 3.11 or newer in place of t
 
 ```sh
 python3 -m venv ~/harness-env && source ~/harness-env/bin/activate
-pip install git+https://github.com/sjblanc0/quant-harness
+pip install "git+https://github.com/sjblanc0/strata-harness#subdirectory=harness"
 ```
 
 The new workspace has two deployments: `example` decides once a day after the close, and `minute`

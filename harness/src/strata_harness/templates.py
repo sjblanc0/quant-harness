@@ -4,7 +4,7 @@ MODEL = '''"""An example: hold whatever is above its own average. Replace it wit
 
 from dataclasses import dataclass
 
-from quant_harness import Model, daily, intraday
+from strata_harness import Model, daily, intraday
 
 
 @dataclass
