@@ -301,10 +301,10 @@ def test_feeds_from_a_deployment(tmp_path):
             broken.build_pipes(description)
 
 
-def test_feeds_without_a_strata_model_are_refused_for_now(tmp_path):
+def test_feeds_are_for_strata_models(tmp_path):
     path = tmp_path / "d.toml"
     path.write_text('model = "m:M"\nsymbols = ["A"]\n[feeds.bars]\nuse = "synthetic"\n')
-    with pytest.raises(ConfigError, match="feeds"):
+    with pytest.raises(ConfigError, match="others use"):
         Deployment.read(path)
 
 

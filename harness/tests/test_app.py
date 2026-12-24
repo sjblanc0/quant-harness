@@ -130,7 +130,8 @@ def test_daemon_backs_off_only_when_data_is_late():
     engine = SimpleNamespace(
         key="t@paper",
         store=Store(),
-        model=SimpleNamespace(when=daily(at="close+5m"), refit=None),
+        when=daily(at="close+5m"),
+        model=SimpleNamespace(refit=None),
         market=SimpleNamespace(cal=Calendar()),
     )
     engine.store.set("t@paper", "cursor", "2024-06-03T19:00:00+00:00")  # one event is due

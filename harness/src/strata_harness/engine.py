@@ -14,6 +14,7 @@ import pandas as pd
 from .broker import Account, Broker, Order, OrderRejected
 from .data import Market, StaleData
 from .model import Context, Model, Targets
+from .schedule import Schedule
 from .store import Store
 
 log = logging.getLogger("strata_harness")
@@ -113,6 +114,11 @@ class Engine:
         self.fitted, self.version = None, None
         self._training: _Training | None = None
 
+    @property
+    def when(self) -> Schedule:
+        """When decisions are due, according to the model in charge."""
+        return self.model.schedule(self.fitted)
+
     # production -------------------------------------------------------------------------
     def resume(self, now: pd.Timestamp) -> None:
         """Pick up where the last process stopped, or begin."""
@@ -126,7 +132,7 @@ class Engine:
             self.store.set(self.key, "cursor", now.isoformat())
         self._load_active()
         # Fail now, not at the first decision, if the schedule does not suit the bars.
-        when, cal = self.model.when, self.market.cal
+        when, cal = self.when, self.market.cal
         if first := when.next(cal, now):
             for at in [first, *when.between(cal, first, first + pd.Timedelta("1D"))[:500]]:
                 self._require_whole_bars(at)
@@ -160,7 +166,9 @@ class Engine:
                 try:
                     self.market.require_fresh(at)
                     if kind == "decide":
-                        self.model.ready(self._context(at))
+                        self._finish_training()
+                        self._load_active()
+                        self.model.ready(self._context(at, fitted=self.fitted))
                 except StaleData as problem:
                     if not late:
                         return False  # still due: the next call tries again
@@ -169,8 +177,6 @@ class Engine:
                     if kind == "fit":
                         self._train(at)
                     else:
-                        self._finish_training()
-                        self._load_active()
                         self.step(kind, at)
             self.store.set(self.key, "cursor", at.isoformat())
         self.sync(now)
@@ -221,9 +227,21 @@ class Engine:
     def _load_active(self) -> None:
         """Use the model the store says is in charge: a rollback may have changed it."""
         version = self.store.get(self.key, "active")
-        if version and version != self.version:
+        if not version or version == self.version:
+            return
+        try:
             self.fitted = self.model.load(self.store.load_fit(self.key, version))
             self.version = version
+        except Exception as problem:
+            if self.version is None and not self.model.refit:
+                raise
+            # Stay with the current model. Without one, get another.
+            log.error("%s: cannot use model %s", self.key, version, exc_info=problem)
+            detail = f"{version}: {type(problem).__name__}: {problem}"
+            self.store.record(self.key, "load", pd.Timestamp.now("UTC"), "failed", detail)
+            self.store.set(self.key, "active", self.version)
+            if self.version is None:
+                self.store.set(self.key, "refit", True)
 
     def _refresh(self, now: pd.Timestamp, cursor: pd.Timestamp) -> None:
         bars = self.market.bars
@@ -234,7 +252,7 @@ class Engine:
     def events(self, after: pd.Timestamp, until: pd.Timestamp) -> list[tuple[str, pd.Timestamp]]:
         """Scheduled events in (after, until], oldest first; a fit goes before a decision."""
         cal = self.market.cal
-        found = [("decide", at) for at in self.model.when.between(cal, after, until)]
+        found = [("decide", at) for at in self.when.between(cal, after, until)]
         if self.model.refit:
             found += [("fit", at) for at in self.model.refit.between(cal, after, until)]
         return sorted(found, key=lambda e: (e[1], e[0] == "decide"))
@@ -304,7 +322,7 @@ class Engine:
         targets = self.model.decide(ctx)
         if targets is None:
             self.store.set(self.key, "model", state)
-            return "held", ""
+            return "held", ctx.note
         prices = ctx.history("close").ffill().iloc[-1]
         weights = clean_targets(targets, prices)
         self.limits.check(weights)
@@ -332,7 +350,7 @@ class Engine:
         if self._training:
             log.info("%s: still training, so %s used the current model", self.key, at)
         detail = f"{len(trades)} orders" + (f", {refused} rejected" if refused else "")
-        return "done", detail
+        return "done", detail + (f"; {ctx.note}" if ctx.note else "")
 
     def _save_broker(self) -> None:
         if not self.strict:
