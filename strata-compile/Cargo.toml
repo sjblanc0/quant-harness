@@ -1,0 +1,27 @@
+[package]
+name = "strata-compile"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.80"
+description = "Compiler and file format for layered trading models."
+publish = false
+
+[lib]
+name = "strata"
+
+[[bin]]
+name = "strata"
+path = "src/main.rs"
+
+[dependencies]
+clap = { version = "4", features = ["derive"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["float_roundtrip"] }
+sha2 = "0.10"
+toml = "0.8"
+
+[profile.test]
+opt-level = 1
+
+[lints.rust]
+unsafe_code = "forbid"
