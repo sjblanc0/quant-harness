@@ -1,6 +1,8 @@
 """Exported models in a deployment: same books as the backtest, and nothing rash without data."""
 
 import pickle
+import re
+from pathlib import Path
 
 import pandas as pd
 import pytest
@@ -329,3 +331,19 @@ def test_every_deployment_can_be_seen_and_halted_whatever_is_broken(tmp_path, ot
 def test_schedules_are_read_as_written(text, label):
     schedule = read_schedule(text)
     assert schedule.label == label and schedule.next(CAL, pd.Timestamp(START)) is not None
+
+
+def test_a_model_compiled_as_in_the_guide_trades(tmp_path, monkeypatch):
+    guide = (Path(__file__).parents[2] / "docs" / "compile-a-model.md").read_text()
+    *steps, _ = re.findall(r"```python\n(.*?)```", guide, re.S)  # the last one needs PyTorch
+    monkeypatch.chdir(tmp_path)
+    Path("models/day-1").mkdir(parents=True)
+    done = {}
+    for step in steps:
+        exec(step, done)
+    Path("m.toml").write_text('model = "models/day-1"\n[data]\nuse = "synthetic"\nfreq = "5m"\n')
+    engine = start(Deployment.read(tmp_path / "m.toml"))
+    engine.run_due(Clock("2024-06-03 14:01Z"))
+    assert last(engine)[:2] == ("14:00", "done") and len(held(engine)) == 0
+    engine.run_due(Clock("2024-06-03 14:31Z"))
+    assert len(held(engine)) == 2

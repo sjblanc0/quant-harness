@@ -18,15 +18,15 @@ use miniz_oxide::{deflate, inflate};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use crate::data::Data;
 use crate::graph::{self, Plan, Step};
-use crate::recipe::Recipe;
-use crate::trees::Forest;
+use crate::network::{Runner, Shape};
+use crate::recipe::{Per, Recipe};
 use crate::{units, Problems, Result};
 
 pub const FORMAT: u32 = 2;
 const MAGIC: [u8; 8] = *b"\x89STRATA\n";
 const HEADER: usize = 56;
-const TREES: &str = "trees";
 /// The most a file may unpack to, so that a small one cannot fill the memory.
 const MOST_BYTES: usize = 1 << 30;
 
@@ -36,7 +36,9 @@ pub struct Model {
     recipe: Recipe,
     plan: Plan,
     steps: Vec<Step>,
-    data: BTreeMap<String, Forest>,
+    data: BTreeMap<String, Data>,
+    /// By layer: its networks, ready to run.
+    runners: BTreeMap<String, Vec<Runner>>,
     universe: Vec<String>,
     through: String,
 }
@@ -62,7 +64,7 @@ struct Part {
 impl Model {
     pub fn new(
         recipe: Recipe,
-        data: BTreeMap<String, Forest>,
+        data: BTreeMap<String, Data>,
         universe: Vec<String>,
         through: String,
     ) -> Result<Model> {
@@ -81,7 +83,12 @@ impl Model {
             return Err("universe: there are no symbols".to_string().into());
         }
         let (plan, steps) = graph::check(&recipe, &data)?;
-        Ok(Model { recipe, plan, steps, data, universe, through })
+        let runners = prepare(&steps, &data, universe.len())?;
+        Ok(Model { recipe, plan, steps, data, runners, universe, through })
+    }
+
+    pub(crate) fn runners(&self) -> &BTreeMap<String, Vec<Runner>> {
+        &self.runners
     }
 
     pub fn recipe(&self) -> &Recipe {
@@ -96,7 +103,7 @@ impl Model {
         &self.steps
     }
 
-    pub fn data(&self) -> &BTreeMap<String, Forest> {
+    pub fn data(&self) -> &BTreeMap<String, Data> {
         &self.data
     }
 
@@ -134,16 +141,13 @@ impl Model {
         let (text, mut rest) = rest.split_at_checked(length).ok_or_else(cut)?;
         let description: Description =
             serde_json::from_slice(text).map_err(|e| format!("the description: {e}"))?;
-        let mut forests = BTreeMap::new();
+        let mut data = BTreeMap::new();
         for part in description.data {
             let place = format!("data {:?}", part.name);
-            if part.kind != TREES {
-                return Err(format!("{place} has an unknown kind, {:?}", part.kind).into());
-            }
             let (bytes, later) = rest.split_at_checked(part.length).ok_or_else(cut)?;
             rest = later;
-            let forest = Forest::from_bytes(bytes).map_err(|e| format!("{place}: {e}"))?;
-            if forests.insert(part.name, forest).is_some() {
+            let read = Data::from_bytes(&part.kind, bytes).map_err(|e| format!("{place}: {e}"))?;
+            if data.insert(part.name, read).is_some() {
                 return Err(format!("{place} is there twice").into());
             }
         }
@@ -151,7 +155,7 @@ impl Model {
             return Err("the file has extra data".to_string().into());
         }
         let model =
-            Model::new(description.recipe, forests, description.universe, description.through)?;
+            Model::new(description.recipe, data, description.universe, description.through)?;
         if model.plan != description.plan {
             return Err("the file's plan does not follow from its recipe".to_string().into());
         }
@@ -165,9 +169,13 @@ impl Model {
 
     fn contents(&self) -> (Description, Vec<u8>) {
         let (mut data, mut parts) = (vec![], vec![]);
-        for (name, forest) in &self.data {
-            let bytes = forest.to_bytes();
-            parts.push(Part { name: name.clone(), kind: TREES.into(), length: bytes.len() });
+        for (name, trained) in &self.data {
+            let bytes = trained.to_bytes();
+            parts.push(Part {
+                name: name.clone(),
+                kind: trained.kind().into(),
+                length: bytes.len(),
+            });
             data.extend(bytes);
         }
         let description = Description {
@@ -178,6 +186,38 @@ impl Model {
             data: parts,
         };
         (description, data)
+    }
+}
+
+fn prepare(
+    steps: &[Step],
+    data: &BTreeMap<String, Data>,
+    symbols: usize,
+) -> Result<BTreeMap<String, Vec<Runner>>> {
+    let (mut ready, mut problems) = (BTreeMap::new(), vec![]);
+    for step in steps {
+        let mut runners = vec![];
+        for name in &step.data {
+            let Data::Network(network) = &data[name] else { continue };
+            let shape = Shape {
+                symbols: if step.per == Per::Symbol { symbols } else { 1 },
+                history: step.settings.whole("history"),
+                features: step.inputs.len(),
+                together: step.settings.together(),
+            };
+            match network.prepare(shape) {
+                Ok(runner) => runners.push(runner),
+                Err(e) => problems.push(format!("layer {:?}, data {name:?}: {e}", step.name)),
+            }
+        }
+        if !runners.is_empty() {
+            ready.insert(step.name.clone(), runners);
+        }
+    }
+    if problems.is_empty() {
+        Ok(ready)
+    } else {
+        Err(Problems(problems))
     }
 }
 

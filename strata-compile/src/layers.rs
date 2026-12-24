@@ -18,7 +18,7 @@ pub struct Kind {
     pub across_symbols: bool,
     /// Works out its newest value only, so nothing can look back over it.
     pub newest_only: bool,
-    /// Needs `data`: something that was trained.
+    /// Needs `data` of its own kind: something that was trained.
     pub trained: bool,
 }
 
@@ -62,8 +62,10 @@ pub enum Allows {
     Whole(u64),
     /// Above 0, up to a half.
     Share,
-    /// The word "session".
-    Session,
+    /// This word.
+    Word(&'static str),
+    /// Any number.
+    Number,
 }
 
 /// A layer's settings, checked.
@@ -75,8 +77,12 @@ const MOST: u64 = 100_000;
 const BARS: Setting = Setting { key: "bars", allows: Allows::Whole(1), required: true };
 const WINDOW: Setting = Setting { key: "window", allows: Allows::Whole(2), required: true };
 const MIN_BARS: Setting = Setting { key: "min_bars", allows: Allows::Whole(1), required: false };
-const WITHIN: Setting = Setting { key: "within", allows: Allows::Session, required: false };
+const WITHIN: Setting = Setting { key: "within", allows: Allows::Word("session"), required: false };
 const SESSIONS: Setting = Setting { key: "sessions", allows: Allows::Whole(1), required: true };
+const HISTORY: Setting = Setting { key: "history", allows: Allows::Whole(1), required: false };
+const SYMBOLS: Setting =
+    Setting { key: "symbols", allows: Allows::Word("together"), required: false };
+const VALUE_TO_USE: Setting = Setting { key: "value", allows: Allows::Number, required: true };
 const FRACTION: Setting = Setting { key: "fraction", allows: Allows::Share, required: true };
 const MIN_SYMBOLS: Setting =
     Setting { key: "min_symbols", allows: Allows::Whole(2), required: false };
@@ -108,6 +114,13 @@ pub const KINDS: &[Kind] = &[
     Kind { name: "log1p", about: "natural logarithm of 1 + the value", ..VALUE },
     Kind { name: "ratio", about: "the first divided by the second", takes: Takes::Two, ..VALUE },
     Kind { name: "difference", about: "the first minus the second", takes: Takes::Two, ..VALUE },
+    Kind {
+        name: "fill",
+        about: "the same, with `value` where a value is missing",
+        settings: &[VALUE_TO_USE],
+        blanks: Blanks::Absorb,
+        ..VALUE
+    },
     Kind {
         name: "spread_bps",
         about: "ask minus bid, in hundredths of a percent of their middle",
@@ -146,6 +159,22 @@ pub const KINDS: &[Kind] = &[
         about: "prediction of trained trees, averaged if there are several models",
         takes: Takes::Any,
         blanks: Blanks::Absorb,
+        newest_only: true,
+        trained: true,
+        ..VALUE
+    },
+    Kind {
+        name: "linear",
+        about: "weighted sum of trained weights, averaged if there are several models",
+        takes: Takes::Any,
+        trained: true,
+        ..VALUE
+    },
+    Kind {
+        name: "network",
+        about: "output of a trained neural network, averaged if there are several",
+        takes: Takes::Any,
+        settings: &[HISTORY, SYMBOLS],
         newest_only: true,
         trained: true,
         ..VALUE
@@ -206,8 +235,12 @@ impl Setting {
                 Some(f) if f > 0.0 && f <= 0.5 => return Ok(f),
                 _ => "a number above 0, up to 0.5".into(),
             },
-            Allows::Session if value == "session" => return Ok(1.0),
-            Allows::Session => "\"session\", or leave it out".into(),
+            Allows::Word(word) if value == word => return Ok(1.0),
+            Allows::Word(word) => format!("\"{word}\", or leave it out"),
+            Allows::Number => match value.as_f64() {
+                Some(f) if f.is_finite() => return Ok(f),
+                _ => "a number".into(),
+            },
         };
         Err(format!("{} = {value}: use {wanted}", self.key))
     }
@@ -222,12 +255,21 @@ impl Settings {
         self.0.get(key).map(|n| *n as usize)
     }
 
+    pub fn number(&self, key: &str) -> f64 {
+        self.0[key]
+    }
+
+    pub fn together(&self) -> bool {
+        self.0.contains_key("symbols")
+    }
+
     pub fn within_session(&self) -> bool {
         self.0.contains_key("within")
     }
 
     /// How many bars before a value's own bar go into it.
     pub fn lookback(&self) -> usize {
-        self.whole("bars").or(self.whole("window").map(|n| n - 1)).unwrap_or(0)
+        let with_own = self.whole("window").or(self.whole("history"));
+        self.whole("bars").or(with_own.map(|n| n - 1)).unwrap_or(0)
     }
 }

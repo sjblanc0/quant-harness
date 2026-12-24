@@ -4,9 +4,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
+use crate::data::Data;
 use crate::layers::{Blanks, Gives, Kind, Settings, Takes};
 use crate::recipe::{IfMissing, Per, Recipe};
-use crate::trees::Forest;
 use crate::{units, Problems, Result};
 
 /// What the compiler works out from a recipe.
@@ -72,7 +72,7 @@ struct Flow {
     pipe: Option<String>,
 }
 
-pub fn check(recipe: &Recipe, forests: &BTreeMap<String, Forest>) -> Result<(Plan, Vec<Step>)> {
+pub fn check(recipe: &Recipe, trained: &BTreeMap<String, Data>) -> Result<(Plan, Vec<Step>)> {
     let mut problems = vec![];
     let mut note = |place: &str, problem: String| problems.push(format!("{place}: {problem}"));
 
@@ -204,10 +204,18 @@ pub fn check(recipe: &Recipe, forests: &BTreeMap<String, Forest>) -> Result<(Pla
         }
         for file in files {
             data.insert(file);
-            match forests.get(file) {
+            match trained.get(file) {
                 None => note(&place, format!("no data was given for {file:?}")),
-                Some(forest) => {
-                    if let Err(e) = forest.fits(of) {
+                Some(given) if given.kind() != kind.name => note(
+                    &place,
+                    format!(
+                        "{file:?} is for a layer of type {:?}, not {:?}",
+                        given.kind(),
+                        kind.name
+                    ),
+                ),
+                Some(given) => {
+                    if let Err(e) = given.fits(of) {
                         note(&place, e);
                     }
                 }
@@ -225,7 +233,7 @@ pub fn check(recipe: &Recipe, forests: &BTreeMap<String, Forest>) -> Result<(Pla
     for name in recipe.layers.keys().filter(|n| !used.contains(n.as_str())) {
         note(&format!("layer {name:?}"), "nothing uses it".into());
     }
-    for name in forests.keys().filter(|n| !data.contains(n.as_str())) {
+    for name in trained.keys().filter(|n| !data.contains(n.as_str())) {
         note(&format!("data {name:?}"), "no layer uses it".into());
     }
     let output = recipe.output.weights.as_str();
@@ -319,11 +327,16 @@ fn flow(
         if kind.across_symbols && !per_symbol {
             note(format!("{} needs one value per symbol, not one for the market", kind.name));
         }
+        if settings.together() && !per_symbol {
+            note(format!("{} takes symbols together, but no input has any", kind.name));
+        }
         if (settings.lookback() > 0 || kind.takes == Takes::Field) && pipe.is_none() {
-            note(format!(
-                "{} looks back over bars, but its input only has a newest value",
-                kind.name
-            ));
+            let why = if same {
+                "but its input only has a newest value"
+            } else {
+                "so all of its inputs have to come from the same pipe"
+            };
+            note(format!("{} looks back over bars, {why}", kind.name));
         }
         if kind.blanks == Blanks::Refuse && blank {
             note(format!(

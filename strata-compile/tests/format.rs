@@ -10,7 +10,7 @@ const RECIPE: &str = include_str!("data/day.toml");
 const TREES: &str = include_str!("data/trees.txt");
 
 fn compile_with(recipe: &str, trees: &str) -> Result<Model, String> {
-    let data = BTreeMap::from([("trees".to_string(), trees.to_string())]);
+    let data = BTreeMap::from([("trees".to_string(), trees.as_bytes().to_vec())]);
     let symbols = ["AAA", "BBB", "BRK.B"].map(String::from).to_vec();
     build(recipe, &data, symbols, "2024-06-28").map_err(|e| e.to_string())
 }

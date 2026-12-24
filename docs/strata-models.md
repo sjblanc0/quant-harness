@@ -19,14 +19,13 @@ pip install "strata-harness[strata] @ git+https://github.com/sjblanc0/strata-har
 
 ## 1. Export each trained version
 
-[Strata](../strata-compile/README.md) describes how to write a recipe. Name the file after the last
-day of data the model was trained on:
+[Compile a model](compile-a-model.md) shows how, from training to a saved file. Each file is named
+after the last day of data that the model was trained on:
 
-```python
-import strata
-
-model = strata.build(recipe, universe=symbols, through="2024-06-28", data={"trees": trees})
-model.save(f"/path/to/my-desk/models/day-1/{model.through}.strata")
+```
+my-desk/models/day-1/
+  2024-05-31.strata
+  2024-06-28.strata      the newest one takes charge
 ```
 
 ## 2. Deploy the folder

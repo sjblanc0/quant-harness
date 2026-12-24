@@ -17,8 +17,12 @@ jobs:
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - run: cargo test --locked
       - uses: astral-sh/setup-uv@v5
-      - run: uv run --locked pytest -q
+      - name: Python package, with the libraries that models are trained with
         working-directory: strata-compile/python
+        run: |
+          uv sync --locked
+          uv pip install --torch-backend cpu torch onnx onnxscript lightgbm
+          uv run --no-sync pytest -q -W ignore
   test:
     runs-on: ubuntu-latest
     defaults:

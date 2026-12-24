@@ -4,9 +4,12 @@
 //! [`Model::from_bytes`] move it to and from a file. Reading repeats every check that building
 //! makes, so a file that could not have been compiled cannot be loaded either.
 
+mod bytes;
+mod data;
 mod file;
 mod graph;
 mod layers;
+mod network;
 mod recipe;
 mod run;
 mod trees;
@@ -16,8 +19,10 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::{fmt, fs, process};
 
+pub use data::{Data, Linear};
 pub use file::{Model, FORMAT};
 pub use graph::{PipePlan, Plan};
+pub use network::{Network, Shape};
 pub use recipe::{IfMissing, Layer, Names, Output, Per, Pipe, Recipe};
 pub use run::{Feed, Outcome};
 pub use trees::{Forest, Transform, Tree};
@@ -47,30 +52,44 @@ pub fn layer_types() -> impl Iterator<Item = (&'static str, &'static str)> {
     layers::KINDS.iter().map(|k| (k.name, k.about))
 }
 
-/// Compile a recipe. `data` holds the trained files its layers name, as LightGBM model text.
+/// Compile a recipe, written in TOML or as JSON. `data` holds what its layers were trained to, by
+/// name: LightGBM model text, a linear model as JSON, or an ONNX network.
 pub fn build(
     recipe: &str,
-    data: &BTreeMap<String, String>,
+    data: &BTreeMap<String, Vec<u8>>,
     universe: Vec<String>,
     through: &str,
 ) -> Result<Model> {
-    let recipe: Recipe = toml::from_str(recipe).map_err(|e| {
-        let line = e.span().map(|at| recipe[..at.start].matches('\n').count() + 1);
-        let place = line.map_or("recipe".to_string(), |line| format!("recipe, line {line}"));
-        Problems::from(format!("{place}: {}", e.message().replace('\n', ", ")))
-    })?;
+    let recipe = read(recipe)?;
     let mut problems = vec![];
-    let mut forests = BTreeMap::new();
-    for (name, text) in data {
-        match Forest::from_lightgbm(text) {
-            Ok(forest) => drop(forests.insert(name.clone(), forest)),
+    let mut trained = BTreeMap::new();
+    for (name, bytes) in data {
+        match Data::read(bytes) {
+            Ok(data) => drop(trained.insert(name.clone(), data)),
             Err(e) => problems.push(format!("data {name:?}: {e}")),
         }
     }
     if !problems.is_empty() {
         return Err(Problems(problems));
     }
-    Model::new(recipe, forests, universe, through.to_string())
+    let model = Model::new(recipe, trained, universe, through.to_string())?;
+    for (layer, runners) in model.runners() {
+        for runner in runners {
+            runner.check_separate().map_err(|e| format!("layer {layer:?}: {e}"))?;
+        }
+    }
+    Ok(model)
+}
+
+fn read(recipe: &str) -> Result<Recipe> {
+    if recipe.trim_start().starts_with('{') {
+        return serde_json::from_str(recipe).map_err(|e| format!("recipe: {e}").into());
+    }
+    toml::from_str(recipe).map_err(|e| {
+        let line = e.span().map(|at| recipe[..at.start].matches('\n').count() + 1);
+        let place = line.map_or("recipe".to_string(), |line| format!("recipe, line {line}"));
+        Problems::from(format!("{place}: {}", e.message().replace('\n', ", ")))
+    })
 }
 
 /// Write a file in one step, so nobody ever reads half a model.

@@ -1,0 +1,90 @@
+"""Layered trading models as one checked binary file.
+
+``build`` compiles a recipe and whatever its layers were trained to, straight from memory.
+``Model.save`` writes the ``.strata`` file that the harness runs.
+"""
+
+from __future__ import annotations
+
+import json
+import tomllib
+from collections.abc import Mapping, Sequence
+from typing import Any
+
+from ._strata import Model, from_bytes, load
+from ._strata import build as _build
+
+__all__ = ["Model", "build", "from_bytes", "linear", "load"]
+
+
+def build(
+    recipe: str | Mapping,
+    *,
+    universe: Sequence[str],
+    through: str,
+    data: Mapping[str, Any] | None = None,
+) -> Model:
+    """Compile a model.
+
+    ``recipe`` is a dictionary, or TOML text. ``universe`` lists the symbols, and ``through`` is
+    the last day of training data. ``data`` holds what the layers were trained to, by name: a
+    LightGBM model, a PyTorch module, the result of ``linear``, or the text or ONNX bytes that
+    such a model was saved as.
+    """
+    text = recipe if isinstance(recipe, str) else json.dumps(recipe)
+    trained = {}
+    for name, given in (data or {}).items():
+        if hasattr(given, "forward") and hasattr(given, "state_dict"):
+            from ._torch import export
+
+            given = export(name, given, _read(recipe), len(universe))
+        trained[name] = _to_bytes(name, given)
+    return _build(text, list(universe), str(through), trained)
+
+
+def linear(
+    features: Sequence[str],
+    weights: Sequence[float],
+    offset: float = 0.0,
+    *,
+    mean: Sequence[float] | None = None,
+    scale: Sequence[float] | None = None,
+    sigmoid: bool = False,
+) -> str:
+    """A linear model for ``data``: offset + sum of weight * (value - mean) / scale.
+
+    ``features`` are the names its layer lists in ``of``. ``sigmoid`` turns the sum into a
+    probability, as logistic regression does.
+    """
+    model = {"features": list(features), "weights": _numbers(weights), "offset": float(offset)}
+    for name, values in (("mean", mean), ("scale", scale)):
+        if values is not None:
+            model[name] = _numbers(values)
+    return json.dumps({**model, "sigmoid": bool(sigmoid)})
+
+
+def _numbers(values: Sequence[float]) -> list[float]:
+    return [float(v) for v in values]
+
+
+def _read(recipe: str | Mapping) -> Mapping:
+    if not isinstance(recipe, str):
+        return recipe
+    try:
+        return json.loads(recipe) if recipe.lstrip().startswith("{") else tomllib.loads(recipe)
+    except ValueError as problem:
+        raise ValueError(f"recipe: {problem}") from problem
+
+
+def _to_bytes(name: str, given: Any) -> bytes:
+    given = getattr(given, "booster_", given)  # LightGBM's scikit-learn classes hold a Booster
+    if hasattr(given, "model_to_string"):
+        given = given.model_to_string()
+    if isinstance(given, str):
+        return given.encode()
+    if isinstance(given, (bytes, bytearray, memoryview)):
+        return bytes(given)
+    raise TypeError(
+        f"data {name!r}: use a LightGBM model, a PyTorch module, strata.linear(...), or what one "
+        f"was saved as, not {type(given).__name__}"
+    )
