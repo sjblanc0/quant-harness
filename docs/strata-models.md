@@ -48,7 +48,7 @@ keep = 5
 ```
 
 A pipe without a feed reads from `[data]` if that has its fields. Anything else needs a
-[feed](your-own-feed.md). A deployment whose feeds do not fit its newest model does not start, and the
+[feed](your-own-feed.md). A new deployment whose feeds do not fit its newest model does not start, and the
 message says which layers are affected. `model` can also be a single `.strata` file.
 
 Then use it like any other deployment: `harness backtest day-1`, `harness up`. To see what a file
@@ -77,7 +77,9 @@ Copy a new file into the folder and it takes charge at the next look. Everything
 [refitting.md](refitting.md) applies: `keep` older versions stay, and `harness models`, `rollback` and
 `refit` work.
 
-- **A version that is damaged or does not fit the feeds** is refused, and the current model stays.
+- **A version that is damaged or does not fit the feeds** is refused, and the current model stays,
+  also when you restart the daemon. Only a first start, with no model in charge yet, stops with an
+  error.
 - **Nothing new in the folder** changes nothing, so a rollback stands until a newer file arrives.
 - **A new schedule** in the recipe takes effect with the version that brings it, also on a rollback.
 - **New symbols** need a restart. Until then, a version that trades them is refused.

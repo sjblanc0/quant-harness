@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib
+import logging
 import re
 import sys
 import tomllib
@@ -23,6 +24,7 @@ from .model import Model
 from .schedule import Calendar, calendar
 from .store import Store
 
+log = logging.getLogger("strata_harness")
 MODES = ("paper", "live")
 BUILT_IN = ("synthetic", "parquet", "alpaca", "alpaca-quotes")
 
@@ -72,9 +74,12 @@ class Deployment:
             raise ConfigError(f"{path}: unknown settings {unknown}")
         folder = path.resolve().parent
         root = folder.parent if folder.name == "deployments" else folder
-        exported = not _is_class(raw.get("model", ":"))
+        exported, unreadable = not _is_class(raw.get("model", ":")), False
         if exported and "symbols" not in raw:
-            raw["symbols"] = _newest(root / Path(raw["model"]).expanduser()).universe
+            try:
+                raw["symbols"] = _sound(root / Path(raw["model"]).expanduser()).universe
+            except ConfigError:  # it cannot start, but can still be looked at and halted
+                unreadable, raw["symbols"] = True, []
         if missing := sorted({"model", "symbols"} - set(raw)):
             raise ConfigError(f"{path}: missing {missing}")
         if isinstance(raw["symbols"], str):
@@ -86,7 +91,7 @@ class Deployment:
             raise ConfigError(f"{path}: [feeds] are for {SUFFIX} models; others use [data]")
         if self.mode not in MODES:
             raise ConfigError(f"{path}: mode must be 'paper' or 'live'")
-        if not self.symbols or len(set(self.symbols)) != len(self.symbols):
+        if not (self.symbols or unreadable) or len(set(self.symbols)) != len(self.symbols):
             raise ConfigError(f"{path}: symbols must be a list without repeats")
         return self
 
@@ -116,7 +121,7 @@ class Deployment:
                 raise ConfigError(f"[params] are for Python models: a {SUFFIX} file has its own")
             path = self.root / Path(self.model).expanduser()
             connect = partial(self.build_pipes, made={})
-            model = Exported(connect, self.symbols, self.cal, _newest(path))
+            model = Exported(connect, self.symbols, self.cal, _sound(path))
             trainer = _make(partial(Versions, path), options, "refit")
             model.fit, model.refit = trainer.fit, trainer.when
             return model
@@ -217,7 +222,12 @@ class Deployment:
     def build_engine(self, store: Store, now: pd.Timestamp) -> Engine:
         """A production engine, resumed from whatever the store remembers."""
         model = self.build_model()
-        self.check_feeds(model)
+        try:
+            self.check_feeds(model)
+        except ConfigError as problem:
+            if not self._can_go_on(model, store):
+                raise
+            log.warning("%s: keeps its current model, because: %s", self.name, problem)
         market, broker = self.build_market(model.window), self.build_broker(now)
         engine = Engine(
             self.key, model, market, broker, store, self.build_limits(), self.grace,
@@ -231,7 +241,18 @@ class Deployment:
     def check_feeds(self, model: Model) -> None:
         """Fail before anything starts if the newest model's pipes and the feeds do not match."""
         if isinstance(model, Exported):
-            model.load(Versions(self.root / Path(self.model).expanduser()).newest()[0])
+            try:
+                model.load(Versions(self.root / Path(self.model).expanduser()).newest()[0])
+            except (OSError, ValueError) as problem:
+                raise ConfigError(str(problem)) from problem
+
+    def _can_go_on(self, model: Model, store: Store) -> bool:
+        """Is there a version in charge that still runs? Then a bad new one stops nothing."""
+        version = store.get(self.key, "active")
+        try:
+            return bool(version and model.load(store.load_fit(self.key, version)))
+        except Exception:
+            return False
 
     def build_limits(self) -> Limits:
         return _make(Limits, self.limits, "limits")
@@ -256,8 +277,16 @@ def _is_class(model: str) -> bool:
 
 
 def _newest(path: Path) -> Any:
+    return _find(lambda: Versions(path).newest()[1])
+
+
+def _sound(path: Path) -> Any:
+    return _find(Versions(path).newest_sound)
+
+
+def _find(model: Callable[[], Any]) -> Any:
     try:
-        return Versions(path).newest()[1]
+        return model()
     except (OSError, ValueError, RuntimeError) as problem:
         raise ConfigError(str(problem)) from problem
 
@@ -287,8 +316,19 @@ class Workspace:
         return found
 
     def deployment(self, name: str) -> Deployment:
-        for d in self.deployments():
-            if d.name == name:
-                return d
-        have = ", ".join(d.name for d in self.deployments()) or "none"
+        """One of them, even if another one's file is broken: halting must always work."""
+        found, broken = [], None
+        for path in sorted((self.root / "deployments").glob("*.toml")):
+            try:
+                found.append(Deployment.read(path))
+            except ConfigError as problem:
+                broken = broken or problem
+        named = [d for d in found if d.name == name]
+        if len(named) > 1:
+            raise ConfigError(f"two deployments are called {name!r}")
+        if named:
+            return named[0]
+        if broken:
+            raise broken
+        have = ", ".join(d.name for d in found) or "none"
         raise ConfigError(f"no deployment called {name!r} in {self.root} (have: {have})")
