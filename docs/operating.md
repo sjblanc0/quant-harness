@@ -59,6 +59,24 @@ The web page only answers the computer it runs on. To see a server's page, use
 
 Changes to models and settings take effect after `harness down` and `harness up -d`.
 
+## Why did it trade that?
+
+For a compiled model, the harness keeps what each live or paper decision saw, together with the
+exact version that made it. Run one again:
+
+```sh
+harness replay day-1                              # the newest: weights and what led to them
+harness replay day-1 --at "2024-06-28 15:30"      # the last one up to then, in exchange time
+harness replay day-1 --symbol AAA                 # the value of every layer for one symbol
+harness replay day-1 --csv decision.csv           # everything, for a notebook
+harness replay day-1 --all                        # check that every one comes out the same
+```
+
+It needs neither the feeds nor the model's file, and it trades nothing. The newest 200 decisions are
+kept. Set `record = 1000` at the top of the deployment for more, or `record = 0` for none. They are
+in `.harness/harness.db`, and their size depends on the number of symbols and how far back the model
+looks.
+
 ## When something looks wrong
 
 Start with `harness log NAME`, then `.harness/daemon.log`.

@@ -61,6 +61,7 @@ class Deployment:
     limits: dict = field(default_factory=dict)
     tables: dict = field(default_factory=dict)
     refit: dict = field(default_factory=dict)  # keep, and optionally use: a trainer
+    record: int = 200  # how many decisions of a Strata model to keep for `harness replay`
     root: Path = Path(".")
 
     @classmethod
@@ -91,6 +92,8 @@ class Deployment:
             raise ConfigError(f"{path}: [feeds] are for {SUFFIX} models; others use [data]")
         if self.mode not in MODES:
             raise ConfigError(f"{path}: mode must be 'paper' or 'live'")
+        if type(self.record) is not int or self.record < 0:
+            raise ConfigError(f"{path}: record must be a number of decisions, or 0")
         if not (self.symbols or unreadable) or len(set(self.symbols)) != len(self.symbols):
             raise ConfigError(f"{path}: symbols must be a list without repeats")
         return self
@@ -231,7 +234,7 @@ class Deployment:
         market, broker = self.build_market(model.window), self.build_broker(now)
         engine = Engine(
             self.key, model, market, broker, store, self.build_limits(), self.grace,
-            keep=self.refit.get("keep", 5),
+            keep=self.refit.get("keep", 5), record=self.record,
         )  # fmt: skip
         if store.get(self.key, "cursor") is None and isinstance(broker, SimBroker):
             store.add_equity(self.key, [(now, self.cash)])

@@ -32,7 +32,7 @@ harness new my-desk && cd my-desk
 harness backtest example    # history, by year, and again at twice the costs
 harness up -d               # start the daemon: paper trading, on made-up prices
 harness status              # "minute" trades within a minute; "example" after the close
-harness log example         # what it did, and why
+harness log example         # what it did
 harness ui                  # http://127.0.0.1:8788
 harness down
 ```
@@ -96,6 +96,7 @@ symbols = ["SPY", "TLT"]
 mode = "paper"            # or "live"
 calendar = "XNYS"         # any exchange_calendars name; "24/7" for crypto
 grace = "10m"             # a decision later than this is skipped, not traded
+record = 200              # decisions of a compiled model to keep for `harness replay`
 
 [params]                  # constructor arguments of the model
 lookback = 60

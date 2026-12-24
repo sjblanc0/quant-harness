@@ -53,6 +53,8 @@ message says which layers are affected. `model` can also be a single `.strata` f
 Then use it like any other deployment: `harness backtest day-1`, `harness up`. To see what a file
 holds, run `harness show models/day-1`.
 
+To see why it traded, use [`harness replay`](operating.md#why-did-it-trade-that).
+
 ## When data is late
 
 Each pipe in the recipe says what to do with `if_missing`. "Missing" means that the bar that just

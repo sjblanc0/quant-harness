@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import pickle
 import sqlite3
@@ -28,6 +29,10 @@ CREATE TABLE IF NOT EXISTS equity (
 CREATE TABLE IF NOT EXISTS fits (
     deployment TEXT, at TEXT, fitted BLOB, PRIMARY KEY (deployment, at)
 );
+CREATE TABLE IF NOT EXISTS recordings (
+    deployment TEXT, at TEXT, model TEXT, weights TEXT, inputs BLOB, PRIMARY KEY (deployment, at)
+);
+CREATE TABLE IF NOT EXISTS recorded_models (id TEXT PRIMARY KEY, data BLOB);
 CREATE TABLE IF NOT EXISTS state (
     deployment TEXT, key TEXT, value TEXT, PRIMARY KEY (deployment, key)
 );
@@ -146,6 +151,50 @@ class Store:
         ).fetchone()
         return row[0]
 
+    # recorded decisions -------------------------------------------------------------------
+    def add_recording(
+        self,
+        name: str,
+        at: pd.Timestamp,
+        model: bytes,
+        weights: dict[str, float] | None,
+        inputs: bytes,
+        keep: int,
+    ) -> None:
+        """Save what a decision saw, and drop the oldest recordings beyond ``keep``."""
+        used = hashlib.sha256(model).hexdigest()  # decisions of one version share its file
+        self.db.execute("BEGIN IMMEDIATE")
+        with self.db:
+            self.db.execute("INSERT OR IGNORE INTO recorded_models VALUES (?,?)", (used, model))
+            self.db.execute(
+                "INSERT OR REPLACE INTO recordings VALUES (?,?,?,?,?)",
+                (name, stamp(at), used, None if weights is None else json.dumps(weights), inputs),
+            )
+            self.db.execute(
+                "DELETE FROM recordings WHERE deployment=? AND at NOT IN"
+                " (SELECT at FROM recordings WHERE deployment=? ORDER BY at DESC LIMIT ?)",
+                (name, name, keep),
+            )
+            self.db.execute(
+                "DELETE FROM recorded_models WHERE id NOT IN (SELECT model FROM recordings)"
+            )
+
+    def recordings(self, name: str) -> list[str]:
+        """When each recorded decision was, newest first."""
+        rows = self.db.execute(
+            "SELECT at FROM recordings WHERE deployment=? ORDER BY at DESC", (name,)
+        )
+        return [r["at"] for r in rows]
+
+    def recording(self, name: str, at: str) -> tuple[bytes, str | None, bytes]:
+        """The model, the weights it gave as JSON, and its inputs."""
+        row = self.db.execute(
+            "SELECT m.data, r.weights, r.inputs FROM recordings r"
+            " JOIN recorded_models m ON m.id = r.model WHERE r.deployment=? AND r.at=?",
+            (name, at),
+        ).fetchone()
+        return tuple(row)
+
     # state ------------------------------------------------------------------------------
     def get(self, name: str, key: str, default: Any = None) -> Any:
         row = self.db.execute(
@@ -159,5 +208,5 @@ class Store:
         )
 
     def clear(self, name: str) -> None:
-        for table in ("events", "orders", "fills", "equity", "fits", "state"):
+        for table in ("events", "orders", "fills", "equity", "fits", "recordings", "state"):
             self.db.execute(f"DELETE FROM {table} WHERE deployment=?", (name,))

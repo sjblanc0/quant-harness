@@ -19,6 +19,7 @@ import pandas as pd
 from .data import StaleData
 from .feeds import Pipes
 from .model import Context, Model
+from .replay import Recording
 from .schedule import Calendar, Schedule, daily, intraday
 
 SUFFIX = ".strata"
@@ -96,6 +97,7 @@ class Loaded:
     """One version, ready to run."""
 
     model: Any
+    data: bytes  # the file it came from
     pipes: Pipes
     rules: dict[str, str]  # by pipe: its if_missing
     when: Schedule
@@ -127,7 +129,7 @@ class Exported(Model):
         if needs not in self._pipes:
             self._pipes[needs] = self.connect(about)
         rules = {name: pipe.get("if_missing", "wait") for name, pipe in pipes.items()}
-        return Loaded(model, self._pipes[needs], rules, read_schedule(model.decide))
+        return Loaded(model, fitted, self._pipes[needs], rules, read_schedule(model.decide))
 
     def schedule(self, fitted: Loaded | None) -> Schedule:
         return fitted.when if fitted else self.when
@@ -152,13 +154,14 @@ class Exported(Model):
         if self.period and not pipes.loaded:
             pipes.load(*self.period)
         view = pipes.view(ctx.now)
+        ctx.recording = Recording(ctx.fitted.data, view)
         for name, share in _missing(view).items():
             rule = rules[name]
             if share and (rule == "skip_decision" or (share == 1 and rule != "blank")):
                 some = "every symbol" if share == 1 else "some symbols"
                 ctx.note = f"{name}: no data for {some}"
                 return None
-        weights = ctx.fitted.model.run(view)
+        weights = ctx.recording.weights = ctx.fitted.model.run(view)
         if not weights:  # which is not the same as a model that wants to hold nothing
             ctx.note = "no symbol has all of its data"
             return None
