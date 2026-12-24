@@ -14,17 +14,17 @@ dependencies = [
 [project.optional-dependencies]
 # Runs .strata models. Building it needs Rust.
 strata = [
-    "strata-compile @ git+https://github.com/sjblanc0/strata-harness#subdirectory=strata-compile/python",
+    "strata-compile @ git+https://github.com/sjblanc0/strata-harness#subdirectory=compile/python",
 ]
 
 [project.scripts]
-harness = "strata_harness.cli:main"
+strata = "strata_harness.cli:main"
 
 [dependency-groups]
 dev = ["pytest>=8", "ruff>=0.6", "strata-compile"]
 
 [tool.uv.sources]
-strata-compile = { path = "../strata-compile/python" }
+strata-compile = { path = "../compile/python" }
 
 [build-system]
 requires = ["hatchling"]

@@ -18,7 +18,7 @@ alpaca quotes    ──>  quotes  ──> spread ───────┴─> tr
 From Python, where you train. You need [Rust](https://rustup.rs) to install it:
 
 ```sh
-pip install "strata-compile @ git+https://github.com/sjblanc0/strata-harness#subdirectory=strata-compile/python"
+pip install "strata-compile @ git+https://github.com/sjblanc0/strata-harness#subdirectory=compile/python"
 ```
 
 ```python
@@ -31,18 +31,19 @@ model.save(f"models/day-1/{model.through}.strata")
 `data` takes trained LightGBM models and PyTorch modules as they are.
 **[Compile a model](../docs/compile-a-model.md)** goes through it step by step.
 
-There is also a command line, for looking inside files and for trainers in other languages. From this
-folder:
+There is also a command line, for looking inside files and for trainers in other languages. It is
+part of [the `strata` command](../docs/installing.md):
 
 ```sh
-cargo install --path .
+printf 'AAA BBB CCC' > symbols.txt
+strata compile tests/data/day.toml --data trees=tests/data/trees.txt \
+  --universe symbols.txt --through 2024-06-28 --out day.strata
 strata show day.strata      # checks the file, then describes it; --json for everything
 strata layers               # the layer types a recipe can use
-
-printf 'AAA BBB CCC' > symbols.txt
-strata build tests/data/day.toml --data trees=tests/data/trees.txt \
-  --universe symbols.txt --through 2024-06-28 --out day.strata
 ```
+
+Without the harness, or without Python, `cargo install --path .` in this folder gives the same three
+as `stratac compile`, `stratac show` and `stratac layers`.
 
 `--data` takes LightGBM's text format, an ONNX network, or a linear model as JSON:
 `{"features": ["r5"], "weights": [2.0], "offset": 0.1}`, optionally with `mean`, `scale` and

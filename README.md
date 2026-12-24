@@ -26,15 +26,17 @@ The harness turns the weights into orders, records everything, and shows it on a
 ## Start
 
 ```sh
-uv tool install "git+https://github.com/sjblanc0/strata-harness#subdirectory=harness"
-harness new my-desk && cd my-desk
+git clone https://github.com/sjblanc0/strata-harness && cd strata-harness
+uv tool install ./harness --with ./compile/python   # needs Rust; without --with, no compiler
+cd ..
+strata new my-desk && cd my-desk
 
-harness backtest example    # history, by year, and again at twice the costs
-harness up -d               # start the daemon: paper trading, on made-up prices
-harness status              # "minute" trades within a minute; "example" after the close
-harness log example         # what it did
-harness ui                  # http://127.0.0.1:8788
-harness down
+strata backtest example    # history, by year, and again at twice the costs
+strata up -d               # start the daemon: paper trading, on made-up prices
+strata status              # "minute" trades within a minute; "example" after the close
+strata log example         # what it did
+strata ui                  # http://127.0.0.1:8788
+strata down
 ```
 
 `my-desk` is a **workspace**: your models, their settings and their records. It is a separate,
@@ -44,14 +46,31 @@ private folder. Nothing in it belongs in this repository.
 my-desk/
   models/example.py          your code
   deployments/*.toml         what to run, on which symbols, with which limits
-  .harness/                  records (SQLite), log and lock
+  .strata/                   records (SQLite), log and lock
 ```
+
+You can also keep all of this in your own `~/.config/strata`, or install it on a server under
+`/etc/strata`. See [where things live](docs/installing.md).
+
+## One command
+
+| | |
+|---|---|
+| `strata compile`, `layers`, `show` | make a `.strata` model, and look inside one |
+| `strata install`, `uninstall`, `models` | installed models, for you or, with `sudo`, for everyone |
+| `strata new`, `init` | set up a workspace, or your own folders |
+| `strata backtest` | replay history |
+| `strata up`, `down`, `tick` | the daemon, or one round from cron |
+| `strata status`, `log`, `replay`, `ui` | what happened, and why |
+| `strata halt`, `resume` | stop and restart trading |
+| `strata refit`, `versions`, `rollback` | newer and older models |
 
 ## How-tos
 
 - [Try the command line and the web page](docs/try-it.md)
 - [Write, test and deploy a model](docs/your-first-model.md)
 - [Compile a model from your research project](docs/compile-a-model.md): LightGBM, PyTorch, linear
+- [Install it: for yourself, for a server, or in a folder](docs/installing.md)
 - [Run compiled models](docs/strata-models.md)
 - [Refit models: trainers, versions, rolling back](docs/refitting.md)
 - [Run it for real: paper account, live, servers, trouble](docs/operating.md)
@@ -61,8 +80,9 @@ my-desk/
 ## This repository
 
 - [`harness/`](harness) is the Python package: schedules, data, brokers, records, command line.
-- [`strata-compile/`](strata-compile) is **Strata**, a file format and compiler for layered models, in
-  Rust. The harness runs the [files it makes](strata-compile/README.md).
+- [`compile/`](compile) is **Strata**, a file format and compiler for layered models, in
+  Rust. The harness runs the [files it makes](compile/README.md).
+- [`packaging/`](packaging) has the systemd units for a server.
 
 ## Schedules
 
@@ -91,12 +111,12 @@ See [`examples/`](examples) for a monthly rebalance, a model that retrains weekl
 ## A deployment
 
 ```toml
-model = "models.mine:MyModel"
+model = "models.mine:MyModel"   # or an installed model, such as "day-1"
 symbols = ["SPY", "TLT"]
 mode = "paper"            # or "live"
 calendar = "XNYS"         # any exchange_calendars name; "24/7" for crypto
 grace = "10m"             # a decision later than this is skipped, not traded
-record = 200              # decisions of a compiled model to keep for `harness replay`
+record = 200              # decisions of a compiled model to keep for `strata replay`
 
 [params]                  # constructor arguments of the model
 lookback = 60
@@ -120,6 +140,8 @@ keep = 5                  # fitted models to hold on to
 path = "data/sentiment.parquet"
 ```
 
+Settings that all deployments share go into [`config.toml`](docs/installing.md#settings).
+
 New data sources need one method, and brokers a handful: see [docs/extending.md](docs/extending.md).
 
 ## Going live
@@ -127,11 +149,11 @@ New data sources need one method, and brokers a handful: see [docs/extending.md]
 1. Put `ALPACA_PAPER_KEY` and `ALPACA_PAPER_SECRET` in the environment and set
    `[broker] use = "alpaca"`. That trades Alpaca's paper account.
 2. When you trust it, set `mode = "live"`, provide `ALPACA_LIVE_KEY` and `ALPACA_LIVE_SECRET`, and
-   start with `harness up --live`. Real money needs both the setting and the flag. Alpaca's data
+   start with `strata up --live`. Real money needs both the setting and the flag. Alpaca's data
    uses the paper keys unless `[data]` says `live = true`.
 
-Give every deployment its own broker account. `harness halt NAME` stops trading and cancels open
-orders, but keeps positions; `harness resume NAME` starts again.
+Give every deployment its own broker account. `strata halt NAME` stops trading and cancels open
+orders, but keeps positions; `strata resume NAME` starts again.
 
 What the daemon guarantees:
 

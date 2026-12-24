@@ -14,7 +14,7 @@ publish = false
 name = "strata"
 
 [[bin]]
-name = "strata"
+name = "stratac"
 path = "src/main.rs"
 
 [dependencies]

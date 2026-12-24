@@ -13,7 +13,7 @@ Add it to the research project. It is not on PyPI yet, so it is built on your ma
 [Rust](https://rustup.rs) and takes a few minutes the first time:
 
 ```sh
-pip install "strata-compile @ git+https://github.com/sjblanc0/strata-harness#subdirectory=strata-compile/python"
+pip install "strata-compile @ git+https://github.com/sjblanc0/strata-harness#subdirectory=compile/python"
 ```
 
 For PyTorch networks, write `strata-compile[torch] @ ...` instead. While the repository is private, use
@@ -45,7 +45,7 @@ recipe = {
 ```
 
 The layers have to compute the features exactly as your training code did.
-[All layer types](../strata-compile/README.md#layers-where-the-pipes-are-consumed) are listed with
+[All layer types](../compile/README.md#layers-where-the-pipes-are-consumed) are listed with
 their settings. The same recipe can be written as TOML text, if you prefer that.
 
 ## 3. Build it from the trained model
@@ -98,15 +98,22 @@ assert sum(model.run(pipes).values()) == 0  # as much long as short
 
 Compare on real decisions from your backtest: first the features, then the score, then the weights.
 
-## 5. Save it where the harness looks
+## 5. Install it
 
 ```python
-model.save(f"models/day-1/{model.through}.strata")
+model.save("day-1.strata")
 ```
 
-The file is named after the last training day. Copy or save it into the `models/` folder of your
-workspace, then [deploy the folder](strata-models.md#2-deploy-the-folder). To refit, run the same
-steps on newer data: the new file takes charge by itself, and the older ones are kept for a while.
+```sh
+strata install day-1.strata      # for yourself; with sudo, for the whole system
+```
+
+Then [deploy it](strata-models.md#2-deploy-the-folder) with `model = "day-1"`. To refit, run the same
+steps on newer data and install the new file: deployments pick it up, and keep the older ones for a
+while.
+
+If you want to backtest across refits, save every version into one folder instead, named after its
+last training day: `model.save(f"models/day-1/{model.through}.strata")`.
 
 ## PyTorch networks
 
@@ -151,6 +158,6 @@ be compiled; refit those on a schedule instead.
 ## What cannot be compiled
 
 Strata does not translate Python. A step without a matching layer type has to be added to Strata
-first, in [`layers.rs`](../strata-compile/src/layers.rs) and
-[`run.rs`](../strata-compile/src/run.rs). Until then, the harness can run such a model as
+first, in [`layers.rs`](../compile/src/layers.rs) and
+[`run.rs`](../compile/src/run.rs). Until then, the harness can run such a model as
 [a Python class](your-first-model.md).

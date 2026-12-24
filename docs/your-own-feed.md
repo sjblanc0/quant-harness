@@ -1,7 +1,7 @@
 # Write a feed
 
 A **feed** delivers the values of one **pipe**, an input that a
-[Strata model](../strata-compile/README.md) names. It is a plain Python class with a `fetch` method.
+[Strata model](../compile/README.md) names. It is a plain Python class with a `fetch` method.
 There is no base class to inherit from and nothing to register.
 
 ## 1. Write the class

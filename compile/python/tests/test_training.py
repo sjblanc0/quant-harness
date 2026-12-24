@@ -149,11 +149,10 @@ def test_the_guide_works(tmp_path, monkeypatch):
     guide = (Path(__file__).parents[3] / "docs" / "compile-a-model.md").read_text()
     *steps, network = re.findall(r"```python\n(.*?)```", guide, re.S)
     monkeypatch.chdir(tmp_path)
-    Path("models/day-1").mkdir(parents=True)
     done = {}
     for step in steps:
         exec(step, done)
-    assert strata.load("models/day-1/2024-05-31.strata").name == "day-1"
+    assert strata.load("day-1.strata").name == "day-1"
 
     torch, _ = networks()
 

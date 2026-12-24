@@ -59,6 +59,11 @@ impl Model {
         self.0.to_json().to_string()
     }
 
+    /// What it needs and does, in a few lines.
+    fn summary(&self) -> String {
+        strata_core::summary(&self.0)
+    }
+
     fn to_bytes(&self) -> std::borrow::Cow<'_, [u8]> {
         self.0.to_bytes().into()
     }
@@ -148,6 +153,13 @@ fn build(
     strata_core::build_with(recipe, &data, universe, through, &widths).map(Model).map_err(refuse)
 }
 
+/// Run `strata compile` or another command of the compiler: what it said, and its exit code.
+#[pyfunction]
+fn cli(args: Vec<String>) -> (String, u8) {
+    let said = strata_core::cli("strata", &args);
+    (said.text, said.code)
+}
+
 /// Read and check a .strata file.
 #[pyfunction]
 fn load(path: PathBuf) -> PyResult<Model> {
@@ -182,6 +194,7 @@ fn run_network(
 fn _strata(m: &Bound<PyModule>) -> PyResult<()> {
     m.add_class::<Model>()?;
     m.add_function(wrap_pyfunction!(build, m)?)?;
+    m.add_function(wrap_pyfunction!(cli, m)?)?;
     m.add_function(wrap_pyfunction!(load, m)?)?;
     m.add_function(wrap_pyfunction!(run_network, m)?)?;
     m.add_function(wrap_pyfunction!(from_bytes, m)?)
