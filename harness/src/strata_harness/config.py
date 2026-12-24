@@ -18,11 +18,13 @@ from .broker import Broker, Costs, SimBroker
 from .bundle import Bundle, Bundles, newest
 from .data import Market, Parquet, Synthetic
 from .engine import Engine, Limits
+from .feeds import Connection, FeedError, Pipes
 from .model import Model
 from .schedule import Calendar, calendar
 from .store import Store
 
 MODES = ("paper", "live")
+BUILT_IN = ("synthetic", "parquet", "alpaca", "alpaca-quotes")
 
 
 class ConfigError(Exception):
@@ -51,6 +53,7 @@ class Deployment:
     grace: str = "10m"  # a decision later than this is skipped rather than traded
     params: dict = field(default_factory=dict)
     data: dict = field(default_factory=lambda: {"use": "synthetic"})
+    feeds: dict = field(default_factory=dict)  # one for each pipe of a Strata model
     broker: dict = field(default_factory=lambda: {"use": "sim"})
     costs: dict = field(default_factory=dict)
     limits: dict = field(default_factory=dict)
@@ -78,6 +81,8 @@ class Deployment:
         self = cls(**{"name": path.stem, **raw}, root=root)
         if not re.fullmatch(r"[A-Za-z0-9_-]{1,60}", self.name):
             raise ConfigError(f"{path}: name may only use letters, digits, '-' and '_'")
+        if self.feeds:
+            raise ConfigError(f"{path}: [feeds] are for Strata models, which cannot be run yet")
         if self.mode not in MODES:
             raise ConfigError(f"{path}: mode must be 'paper' or 'live'")
         if not self.symbols or len(set(self.symbols)) != len(self.symbols):
@@ -93,9 +98,13 @@ class Deployment:
     def cal(self) -> Calendar:
         return calendar(self.calendar)
 
-    def build_model(self) -> Model:
+    def _load(self, path: str) -> Any:
+        """Import something of yours: from the workspace, or an installed package."""
         if str(self.root) not in sys.path:
             sys.path.insert(0, str(self.root))
+        return load_object(path)
+
+    def build_model(self) -> Model:
         options = self._paths(self.refit)
         options.pop("keep", None)
         name, use = self.model, options.pop("use", None)
@@ -104,11 +113,11 @@ class Deployment:
                 raise ConfigError("[refit] use: a model exported elsewhere is trained elsewhere")
             folder = self.root / Path(self.model).expanduser()
             name, use = _newest(folder).model, partial(Bundles, folder)
-        model = _make(load_object(name), self._paths(self.params), "params")
+        model = _make(self._load(name), self._paths(self.params), "params")
         if not isinstance(model, Model):
             raise ConfigError(f"{name} is not a strata_harness.Model")
         if use:
-            trainer = _make(load_object(use) if isinstance(use, str) else use, options, "refit")
+            trainer = _make(self._load(use) if isinstance(use, str) else use, options, "refit")
             model.fit = trainer.fit
             model.refit = getattr(trainer, "when", None) or model.refit
             if model.refit is None:
@@ -118,25 +127,49 @@ class Deployment:
         return model
 
     def build_market(self, window: str) -> Market:
-        options = self._paths(self.data)
-        use = options.pop("use", None)
-        if use == "synthetic":
-            source = _make(partial(Synthetic, calendar=self.calendar), options, "data")
-        elif use == "parquet":
-            source = _make(Parquet, options, "data")
-        elif use == "alpaca":
-            from .alpaca import AlpacaData
-
-            source = _make(AlpacaData, options, "data")
-        else:
-            source = _make(load_object(use or ""), options, "data")
+        source = self._connect(self.data, "data")
         tables = {name: self._table(options) for name, options in self.tables.items()}
         return Market(source, self.symbols, self.cal, window, tables)
+
+    def build_pipes(self, model: dict) -> Pipes:
+        """Connect [feeds] to a Strata model's pipes. ``model`` is its description."""
+        known = model["recipe"]["pipes"]
+        connections = {}
+        for name, options in self.feeds.items():
+            options = dict(options)
+            names = options.pop("fields", {})
+            if not isinstance(names, dict):
+                raise ConfigError(f"[feeds.{name}] fields: use {{ pipe_field = 'feed_field' }}")
+            if options.get("use") in BUILT_IN and name in known:
+                options.setdefault("freq", known[name]["every"])
+            connections[name] = Connection(self._connect(options, f"feeds.{name}"), names)
+        try:
+            return Pipes(model, connections, self.cal)
+        except FeedError as problem:
+            raise ConfigError(f"{self.name}: {problem}") from problem
+
+    def _connect(self, options: dict, table: str) -> Any:
+        """The source of bars or the feed that ``use`` names."""
+        options = self._paths(options)
+        use = options.pop("use", None)
+        if use == "synthetic":
+            build = partial(Synthetic, calendar=self.calendar)
+        elif use == "parquet":
+            build = Parquet
+        elif use == "alpaca":
+            from .alpaca import AlpacaData as build
+        elif use == "alpaca-quotes":
+            from .alpaca import AlpacaQuotes
+
+            build = partial(AlpacaQuotes, calendar=self.calendar)
+        else:
+            build = self._load(use or "")
+        return _make(build, options, table)
 
     def _table(self, options: dict) -> Callable[[], pd.DataFrame]:
         options = self._paths(options)
         if use := options.pop("use", None):
-            return partial(load_object(use), **options)
+            return partial(self._load(use), **options)
         return partial(pd.read_parquet, options["path"])
 
     def build_broker(self, now: pd.Timestamp) -> Broker:
@@ -150,7 +183,7 @@ class Deployment:
 
             build = partial(AlpacaBroker, live=live)
         else:
-            build = partial(load_object(use), live=live)
+            build = partial(self._load(use), live=live)
         broker = _make(build, options, "broker")
         if broker.live != live:
             raise ConfigError(f"{self.name}: mode is {self.mode!r} but the broker is not")

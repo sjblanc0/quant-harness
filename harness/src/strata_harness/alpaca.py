@@ -12,12 +12,14 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 import pandas as pd
 
 from .broker import Account, Activity, Fill, Order, OrderRejected
 from .data import FIELDS
+from .schedule import calendar as get_calendar
 
 DATA_URL = "https://data.alpaca.markets"
 TRADE_URL = {False: "https://paper-api.alpaca.markets", True: "https://api.alpaca.markets"}
@@ -69,6 +71,7 @@ class Client:
 class AlpacaData:
     """Bars adjusted for splits and dividends. ``feed`` is "iex" (free) or "sip" (all venues)."""
 
+    fields = FIELDS
     settle = pd.Timedelta("5s")  # a bar can still change just after it ends
 
     def __init__(
@@ -107,6 +110,65 @@ class AlpacaData:
             page = answer.get("next_page_token")
             if not page:
                 return rows
+
+
+class AlpacaQuotes:
+    """The bid and ask that stood at the end of each bar.
+
+    Alpaca has no such series, so this takes one request for each symbol and bar. That suits the
+    newest bar in live trading. For a backtest, collect quotes in a parquet file instead.
+    """
+
+    fields = ("bid", "ask")
+    most = 5_000  # requests in one go
+
+    def __init__(
+        self,
+        freq: str = "1m",
+        feed: str = "iex",
+        stands: str = "5m",  # an older quote no longer counts
+        calendar: str = "XNYS",
+        live: bool = False,
+        url: str = DATA_URL,
+    ):
+        if freq == "irregular":
+            raise ValueError("Alpaca quotes are taken at the end of bars: use a freq such as 1m")
+        self.freq, self.feed, self.stands = freq, feed, pd.Timedelta(stands)
+        self.cal = get_calendar(calendar)
+        self.call = Client(url, live)
+
+    def fetch(self, symbols: list[str], start: pd.Timestamp, end: pd.Timestamp) -> pd.DataFrame:
+        bars = []
+        for session, (opened, closed) in self.cal.between(start, end).iterrows():
+            if self.freq == "1D":
+                bars.append((session, closed))
+                continue
+            step = pd.Timedelta(self.freq)
+            begins = pd.date_range(opened, closed, freq=step, inclusive="left")
+            bars += [(t, min(t + step, closed)) for t in begins if t >= start]
+        wanted = [(s, *bar) for bar in bars if bar[1] <= end for s in symbols]
+        if len(wanted) > self.most:
+            raise ValueError(
+                f"{len(wanted):,} quotes would take as many requests to Alpaca, over the limit of "
+                f"{self.most:,}: collect them in a parquet file for backtests and long histories"
+            )
+        with ThreadPoolExecutor(8) as pool:
+            rows = [row for row in pool.map(lambda w: self._standing(*w), wanted) if row]
+        return pd.DataFrame(rows, columns=["time", "symbol", "bid", "ask"])
+
+    def _standing(self, symbol: str, bar: pd.Timestamp, end: pd.Timestamp) -> tuple | None:
+        until = end - pd.Timedelta("1ns")  # both ends count, and the next bar has its own
+        answer = self.call(
+            "GET", "/v2/stocks/quotes",
+            symbols=symbol, feed=self.feed, sort="desc", limit=1,
+            start=(end - self.stands).isoformat(), end=until.isoformat(),
+        )  # fmt: skip
+        quotes = (answer["quotes"] or {}).get(symbol)
+        if not quotes:
+            return None
+        bid, ask = quotes[0]["bp"], quotes[0]["ap"]
+        # One side can be empty (0), and the two can cross for a moment.
+        return (bar, symbol, bid, ask) if 0 < bid < ask else None
 
 
 class AlpacaBroker:

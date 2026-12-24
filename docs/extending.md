@@ -17,6 +17,25 @@ class MySource:
 `time` is the session date for daily bars, and the bar's start for intraday bars. Unfinished bars
 and bars outside the regular session are dropped for you. Intraday bars should start at the open.
 
+## A feed
+
+A feed delivers the values of one pipe of a [Strata model](../strata-compile/README.md). Any data
+source above is a feed too, once it has `fields`.
+
+Your own is a class with `freq`, `fields` and `fetch`: see [Write a feed](your-own-feed.md).
+
+| Built in | Delivers |
+|---|---|
+| `alpaca` | open, high, low, close, volume |
+| `alpaca-quotes` | the bid and ask standing at the end of each bar |
+| `parquet` | any columns of a file or folder at `path` |
+| `synthetic` | made-up bars, bid and ask |
+
+Built-in feeds take their bar length from the pipe. `alpaca-quotes` makes one request for each symbol
+and bar, which suits live trading; for a backtest, collect quotes in a parquet file. Both Alpaca feeds
+use the free `feed = "iex"`, a single exchange whose bid and ask are often wider than the whole
+market's. Use `feed = "sip"` if the model was trained on quotes from all exchanges.
+
 ## A broker
 
 Implement `Broker` from [`broker.py`](../harness/src/strata_harness/broker.py);

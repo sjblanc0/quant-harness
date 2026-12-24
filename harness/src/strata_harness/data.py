@@ -4,11 +4,13 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from functools import cached_property
 from pathlib import Path
 from typing import Protocol
 
 import numpy as np
 import pandas as pd
+from pyarrow.dataset import dataset
 
 from .schedule import Calendar
 from .schedule import calendar as get_calendar
@@ -61,31 +63,37 @@ class Bars:
     def build(cls, rows: pd.DataFrame, symbols: list[str], freq: str, cal: Calendar) -> Bars:
         """Shape a source's rows, giving every bar the exchange's own start and end."""
         wide = rows.pivot(index="time", columns="symbol", values=list(FIELDS)).sort_index()
-        if freq == "1D":
-            sessions = pd.DatetimeIndex(wide.index)
-            if sessions.tz is not None:
-                sessions = sessions.tz_convert(cal.tz).tz_localize(None)
-            sessions = sessions.normalize()
-            hours = cal._hours.reindex(sessions)
-            keep = hours["open"].notna().to_numpy()
-            start, end = (pd.DatetimeIndex(hours[c][keep]) for c in ("open", "close"))
-        else:
-            time = pd.DatetimeIndex(wide.index)
-            time = time.tz_localize("UTC") if time.tz is None else time.tz_convert("UTC")
-            hours = cal._hours
-            slot = hours["open"].searchsorted(time, side="right") - 1
-            closes = pd.DatetimeIndex(hours["close"].iloc[np.maximum(slot, 0)])
-            keep = (slot >= 0) & (time < closes)  # regular session only
-            start = time[keep]
-            end = (start + pd.Timedelta(freq)).where(
-                start + pd.Timedelta(freq) < closes[keep], closes[keep]
-            )
+        start, end, keep = bar_times(pd.DatetimeIndex(wide.index), freq, cal)
         wide = wide[keep]
         wide.index = end = pd.DatetimeIndex(end).as_unit("ns").rename("time")
         return cls(
             *(wide[f].reindex(columns=symbols).astype(float) for f in FIELDS),
             start=pd.DatetimeIndex(start).as_unit("ns"),
         )
+
+
+def bar_times(
+    time: pd.DatetimeIndex, freq: str, cal: Calendar
+) -> tuple[pd.DatetimeIndex, pd.DatetimeIndex, np.ndarray]:
+    """The exchange's own start and end of the bars labelled ``time``, and which to keep.
+
+    Only bars of the regular session are kept; the other two hold just those.
+    """
+    hours = cal._hours
+    if freq == "1D":
+        if time.tz is not None:
+            time = time.tz_convert(cal.tz).tz_localize(None)
+        hours = hours.reindex(time.normalize())
+        keep = hours["open"].notna().to_numpy()
+        start, end = (pd.DatetimeIndex(hours[c][keep]) for c in ("open", "close"))
+        return start, end, keep
+    time = time.tz_localize("UTC") if time.tz is None else time.tz_convert("UTC")
+    slot = hours["open"].searchsorted(time, side="right") - 1
+    closes = pd.DatetimeIndex(hours["close"].iloc[np.maximum(slot, 0)])
+    keep = (slot >= 0) & (time < closes)
+    start, closes = time[keep], closes[keep]
+    end = start + pd.Timedelta(freq)
+    return start, end.where(end < closes, closes), keep
 
 
 class Market:
@@ -161,13 +169,29 @@ def _check_table(name: str, table: pd.DataFrame) -> pd.DataFrame:
 
 
 class Parquet:
-    """Bars from a parquet file (or a folder of them) with the columns of ``Source.fetch``."""
+    """Rows from a parquet file, or a folder of them, with the columns of ``Source.fetch``.
+
+    As a feed it can hold any fields. Without a symbol column it is one series for the market.
+    """
 
     def __init__(self, path: str, freq: str = "1D"):
         self.path, self.freq = Path(path).expanduser(), freq
 
+    @cached_property
+    def _columns(self) -> list[str]:
+        return dataset(self.path).schema.names
+
+    @property
+    def fields(self) -> tuple[str, ...]:
+        return tuple(c for c in self._columns if c not in ("time", "symbol", "known_at"))
+
+    @property
+    def per(self) -> str:
+        return "symbol" if "symbol" in self._columns else "market"
+
     def fetch(self, symbols, start, end):
-        rows = pd.read_parquet(self.path, filters=[("symbol", "in", symbols)])
+        filters = [("symbol", "in", symbols)] if self.per == "symbol" else None
+        rows = pd.read_parquet(self.path, filters=filters)
         time = pd.to_datetime(rows["time"])
         if self.freq == "1D" and time.dt.tz is None:
             start, end = (t.tz_localize(None).normalize() for t in (start, end))
@@ -181,6 +205,8 @@ class Synthetic:
 
     They contain smooth waves that models can learn, so good results on them mean nothing.
     """
+
+    fields = (*FIELDS, "bid", "ask")
 
     def __init__(self, freq: str = "1D", seed: int = 0, calendar: str = "XNYS"):
         self.freq, self.seed = freq, seed
@@ -213,6 +239,7 @@ class Synthetic:
 
         open_, close = level(k), level(k + 1)
         spread = 1 + 0.002 * np.abs(_noise(k, code + 1))
+        half = 1e-4 * (1 + np.abs(_noise(k, code + 3)))  # of the bid-ask spread
         return pd.DataFrame(
             {
                 "time": time,
@@ -222,6 +249,8 @@ class Synthetic:
                 "low": np.minimum(open_, close) / spread,
                 "close": close,
                 "volume": np.round(1e6 * np.exp(0.3 * _noise(k, code + 2))),
+                "bid": close * (1 - half),
+                "ask": close * (1 + half),
             }
         )
 
