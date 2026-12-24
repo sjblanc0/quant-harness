@@ -10,6 +10,9 @@ use serde_json::Value;
 pub struct Recipe {
     pub name: String,
     pub decide: String,
+    /// From this moment of the session on, decide to hold nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flat_from: Option<String>,
     pub pipes: BTreeMap<String, Pipe>,
     pub layers: BTreeMap<String, Layer>,
     pub output: Output,

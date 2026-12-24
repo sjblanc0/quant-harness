@@ -1,3 +1,6 @@
+[workspace]
+members = ["python"]
+
 [package]
 name = "strata-compile"
 version = "0.1.0"
@@ -15,6 +18,7 @@ path = "src/main.rs"
 
 [dependencies]
 clap = { version = "4", features = ["derive"] }
+miniz_oxide = "0.8"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
 sha2 = "0.10"
@@ -22,6 +26,9 @@ toml = "0.8"
 
 [profile.test]
 opt-level = 1
+
+[profile.release]
+lto = true
 
 [lints.rust]
 unsafe_code = "forbid"

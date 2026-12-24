@@ -8,15 +8,18 @@ mod file;
 mod graph;
 mod layers;
 mod recipe;
+mod run;
 mod trees;
 mod units;
 
 use std::collections::BTreeMap;
-use std::fmt;
+use std::path::Path;
+use std::{fmt, fs, process};
 
 pub use file::{Model, FORMAT};
 pub use graph::{PipePlan, Plan};
 pub use recipe::{IfMissing, Layer, Names, Output, Per, Pipe, Recipe};
+pub use run::{Feed, Outcome};
 pub use trees::{Forest, Transform, Tree};
 
 /// Everything wrong with a recipe or a file, one line each.
@@ -68,4 +71,14 @@ pub fn build(
         return Err(Problems(problems));
     }
     Model::new(recipe, forests, universe, through.to_string())
+}
+
+/// Write a file in one step, so nobody ever reads half a model.
+pub fn write(path: &Path, bytes: &[u8]) -> std::result::Result<(), String> {
+    let part = path.with_extension(format!("{}.part", process::id()));
+    let done = fs::write(&part, bytes).and_then(|()| fs::rename(&part, path));
+    done.map_err(|e| {
+        let _ = fs::remove_file(&part);
+        format!("{}: {e}", path.display())
+    })
 }

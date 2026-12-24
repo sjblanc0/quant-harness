@@ -4,36 +4,38 @@
 //! 0   8   magic
 //! 8   4   format version
 //! 12  4   zero
-//! 16  8   length of the description
-//! 24  32  SHA-256 of the description
-//! 56  8   zero
-//! 64      description, as JSON
-//! ..      data, each part starting at a multiple of 64
+//! 16  8   length of the contents once unpacked
+//! 24  32  SHA-256 of the packed contents
+//! 56      contents, packed with DEFLATE
 //! ```
 //!
-//! Numbers are little-endian and gaps are zero. The description lists every part of the data with
-//! its place and SHA-256, so no byte of a file can change without being noticed.
+//! The contents are the length of the description (8 bytes), the description, and the data one
+//! part after another. The description lists each part and its length. Numbers are little-endian.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
+use miniz_oxide::{deflate, inflate};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::graph::{self, Plan};
+use crate::graph::{self, Plan, Step};
 use crate::recipe::Recipe;
 use crate::trees::Forest;
 use crate::{units, Problems, Result};
 
-pub const FORMAT: u32 = 1;
+pub const FORMAT: u32 = 2;
 const MAGIC: [u8; 8] = *b"\x89STRATA\n";
-const ALIGN: usize = 64;
+const HEADER: usize = 56;
 const TREES: &str = "trees";
+/// The most a file may unpack to, so that a small one cannot fill the memory.
+const MOST_BYTES: usize = 1 << 30;
 
 /// A compiled model. It can only be made by passing every check.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Model {
     recipe: Recipe,
     plan: Plan,
+    steps: Vec<Step>,
     data: BTreeMap<String, Forest>,
     universe: Vec<String>,
     through: String,
@@ -54,9 +56,7 @@ struct Description {
 struct Part {
     name: String,
     kind: String,
-    offset: usize,
     length: usize,
-    sha256: String,
 }
 
 impl Model {
@@ -70,7 +70,7 @@ impl Model {
         for name in data.keys() {
             units::name(name).map_err(|e| format!("data: {e}"))?;
         }
-        let mut distinct = std::collections::BTreeSet::new();
+        let mut distinct = BTreeSet::new();
         for symbol in &universe {
             units::symbol(symbol).map_err(|e| format!("universe: {e}"))?;
             if !distinct.insert(symbol) {
@@ -80,8 +80,8 @@ impl Model {
         if universe.is_empty() {
             return Err("universe: there are no symbols".to_string().into());
         }
-        let plan = graph::check(&recipe, &data)?;
-        Ok(Model { recipe, plan, data, universe, through })
+        let (plan, steps) = graph::check(&recipe, &data)?;
+        Ok(Model { recipe, plan, steps, data, universe, through })
     }
 
     pub fn recipe(&self) -> &Recipe {
@@ -90,6 +90,10 @@ impl Model {
 
     pub fn plan(&self) -> &Plan {
         &self.plan
+    }
+
+    pub(crate) fn steps(&self) -> &[Step] {
+        &self.steps
     }
 
     pub fn data(&self) -> &BTreeMap<String, Forest> {
@@ -107,18 +111,64 @@ impl Model {
 
     /// The same model always gives the same bytes.
     pub fn to_bytes(&self) -> Vec<u8> {
-        let (mut blob, mut parts) = (vec![], vec![]);
+        let (description, data) = self.contents();
+        let text = serde_json::to_vec(&description).expect("a description is always valid JSON");
+        let mut contents = (text.len() as u64).to_le_bytes().to_vec();
+        contents.extend(text);
+        contents.extend(data);
+        let packed = deflate::compress_to_vec(&contents, 6);
+        let mut out = MAGIC.to_vec();
+        out.extend(FORMAT.to_le_bytes());
+        out.extend([0; 4]);
+        out.extend((contents.len() as u64).to_le_bytes());
+        out.extend(Sha256::digest(&packed));
+        out.extend(packed);
+        out
+    }
+
+    pub fn from_bytes(bytes: &[u8]) -> Result<Model> {
+        let contents = unpack(bytes)?;
+        let cut = || Problems::from("the file's contents are cut off".to_string());
+        let (length, rest) = contents.split_first_chunk::<8>().ok_or_else(cut)?;
+        let length = usize::try_from(u64::from_le_bytes(*length)).map_err(|_| cut())?;
+        let (text, mut rest) = rest.split_at_checked(length).ok_or_else(cut)?;
+        let description: Description =
+            serde_json::from_slice(text).map_err(|e| format!("the description: {e}"))?;
+        let mut forests = BTreeMap::new();
+        for part in description.data {
+            let place = format!("data {:?}", part.name);
+            if part.kind != TREES {
+                return Err(format!("{place} has an unknown kind, {:?}", part.kind).into());
+            }
+            let (bytes, later) = rest.split_at_checked(part.length).ok_or_else(cut)?;
+            rest = later;
+            let forest = Forest::from_bytes(bytes).map_err(|e| format!("{place}: {e}"))?;
+            if forests.insert(part.name, forest).is_some() {
+                return Err(format!("{place} is there twice").into());
+            }
+        }
+        if !rest.is_empty() {
+            return Err("the file has extra data".to_string().into());
+        }
+        let model =
+            Model::new(description.recipe, forests, description.universe, description.through)?;
+        if model.plan != description.plan {
+            return Err("the file's plan does not follow from its recipe".to_string().into());
+        }
+        Ok(model)
+    }
+
+    /// The description, for people and other programs.
+    pub fn to_json(&self) -> serde_json::Value {
+        serde_json::to_value(self.contents().0).expect("a description is always valid JSON")
+    }
+
+    fn contents(&self) -> (Description, Vec<u8>) {
+        let (mut data, mut parts) = (vec![], vec![]);
         for (name, forest) in &self.data {
-            pad(&mut blob);
             let bytes = forest.to_bytes();
-            parts.push(Part {
-                name: name.clone(),
-                kind: TREES.into(),
-                offset: blob.len(),
-                length: bytes.len(),
-                sha256: hex(&bytes),
-            });
-            blob.extend(bytes);
+            parts.push(Part { name: name.clone(), kind: TREES.into(), length: bytes.len() });
+            data.extend(bytes);
         }
         let description = Description {
             through: self.through.clone(),
@@ -127,106 +177,28 @@ impl Model {
             plan: self.plan.clone(),
             data: parts,
         };
-        let text = serde_json::to_vec(&description).expect("a description is always valid JSON");
-        let mut out = MAGIC.to_vec();
-        out.extend(FORMAT.to_le_bytes());
-        out.extend([0; 4]);
-        out.extend((text.len() as u64).to_le_bytes());
-        out.extend(Sha256::digest(&text));
-        out.extend([0; 8]);
-        out.extend(text);
-        if !blob.is_empty() {
-            pad(&mut out);
-        }
-        out.extend(blob);
-        out
-    }
-
-    pub fn from_bytes(bytes: &[u8]) -> Result<Model> {
-        let (description, data) = split(bytes)?;
-        let mut forests = BTreeMap::new();
-        let mut end = 0;
-        for part in &description.data {
-            let place = format!("data {:?}", part.name);
-            let start = aligned(end);
-            let stop = part.offset.checked_add(part.length);
-            let bytes = stop.and_then(|stop| data.get(part.offset..stop));
-            let (Some(bytes), true) = (bytes, part.offset == start) else {
-                return Err(format!("{place} is not where it should be").into());
-            };
-            if data[end..start].iter().any(|b| *b != 0) || hex(bytes) != part.sha256 {
-                return Err(format!("{place} is damaged").into());
-            }
-            if part.kind != TREES {
-                return Err(format!("{place} has an unknown kind, {:?}", part.kind).into());
-            }
-            let forest = Forest::from_bytes(bytes).map_err(|e| format!("{place}: {e}"))?;
-            if forests.insert(part.name.clone(), forest).is_some() {
-                return Err(format!("{place} is there twice").into());
-            }
-            end = start + bytes.len();
-        }
-        if end != data.len() {
-            return Err("the file has extra bytes at the end".to_string().into());
-        }
-        let Description { through, universe, recipe, plan, .. } = description;
-        let model = Model::new(recipe, forests, universe, through)?;
-        if model.plan != plan {
-            return Err("the file's plan does not follow from its recipe".to_string().into());
-        }
-        Ok(model)
-    }
-
-    /// The readable part, for people and other programs.
-    pub fn to_json(&self) -> serde_json::Value {
-        let bytes = self.to_bytes();
-        let (description, _) = split(&bytes).expect("to_bytes writes a valid file");
-        serde_json::to_value(description).expect("a description is always valid JSON")
+        (description, data)
     }
 }
 
-fn split(bytes: &[u8]) -> Result<(Description, &[u8])> {
+fn unpack(bytes: &[u8]) -> Result<Vec<u8>> {
     let fail = |text: &str| Problems::from(text.to_string());
     if !bytes.starts_with(&MAGIC) {
         return Err(fail("this is not a Strata file"));
     }
-    let cut = || fail("the file is cut off");
-    let (header, rest) = bytes.split_at_checked(ALIGN).ok_or_else(cut)?;
+    let (header, packed) = bytes.split_at_checked(HEADER).ok_or(fail("the file is cut off"))?;
     let version = u32::from_le_bytes(header[8..12].try_into().expect("4 bytes"));
     if version != FORMAT {
         return Err(format!("the file has format {version}; this program reads {FORMAT}").into());
     }
+    if Sha256::digest(packed)[..] != header[24..] || header[12..16] != [0; 4] {
+        return Err(fail("the file is damaged or cut off"));
+    }
     let length = u64::from_le_bytes(header[16..24].try_into().expect("8 bytes"));
-    let length = usize::try_from(length).map_err(|_| cut())?;
-    let (text, rest) = rest.split_at_checked(length).ok_or_else(cut)?;
-    let zeros = |part: &[u8]| part.iter().all(|b| *b == 0);
-    if Sha256::digest(text)[..] != header[24..56]
-        || !zeros(&header[12..16])
-        || !zeros(&header[56..])
-    {
-        return Err(fail("the description is damaged"));
+    let length = usize::try_from(length).ok().filter(|n| *n <= MOST_BYTES);
+    let length = length.ok_or(fail("the file is too large"))?;
+    match inflate::decompress_to_vec_with_limit(packed, length) {
+        Ok(contents) if contents.len() == length => Ok(contents),
+        _ => Err(fail("the file does not unpack to the length it gives")),
     }
-    let description: Description =
-        serde_json::from_slice(text).map_err(|e| fail(&format!("the description: {e}")))?;
-    if description.data.is_empty() {
-        return Ok((description, rest));
-    }
-    let gap = aligned(length) - length;
-    let (gap, data) = rest.split_at_checked(gap).ok_or_else(cut)?;
-    if !zeros(gap) {
-        return Err(fail("the file is damaged after the description"));
-    }
-    Ok((description, data))
-}
-
-fn aligned(n: usize) -> usize {
-    n.next_multiple_of(ALIGN)
-}
-
-fn pad(out: &mut Vec<u8>) {
-    out.resize(aligned(out.len()), 0);
-}
-
-fn hex(bytes: &[u8]) -> String {
-    Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
 }

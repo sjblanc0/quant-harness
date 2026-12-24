@@ -1,7 +1,8 @@
 # Strata
 
-> **Status: the compiler and the file format work. Running a model does not yet**, so nothing here
-> can trade. Parts marked *planned* are not implemented, and the format may still change.
+> **Status: compiling and running models works, from the command line and from Python. The harness
+> does not use it yet**, so nothing here can trade. Parts marked *planned* are not implemented, and
+> the format may still change.
 
 Strata is a file format for trading models, made of **pipes** that bring data in and **layers** that
 turn it into target weights. A compiler checks a recipe and writes one binary `.strata` file. The
@@ -32,6 +33,7 @@ described below:
 ```toml
 name = "day-1"
 decide = "every 30m from open+6m to close-10m"      # or "daily at close+5m"
+flat_from = "close-30m"                             # optional: hold nothing from then on
 ```
 
 ## Pipes: what the model needs
@@ -63,7 +65,7 @@ if_missing = "blank"
 | `if_missing` | When a value is absent, or older than `max_age` |
 |---|---|
 | `wait` (default) | hold the decision until it arrives, up to the deployment's `grace` |
-| `skip_symbol` | decide without that symbol, and keep its current position |
+| `skip_symbol` | decide without that symbol, which gets no target weight |
 | `skip_decision` | leave the whole portfolio alone |
 | `blank` | pass a missing value on, for layers that accept one |
 
@@ -88,23 +90,30 @@ weights = "book"
 
 | Type | Gives | Settings |
 |---|---|---|
-| `return` | change over a number of bars, as a fraction | `bars` |
+| `return` | change over a number of bars, as a fraction | `bars`, `within` |
 | `log`, `log1p` | logarithm of the value, or of 1 + the value | |
-| `ratio` | the first input divided by the second | |
+| `ratio`, `difference` | the first input divided by the second, or minus it | |
 | `spread_bps` | bid-ask spread, from a pipe with `bid` and `ask` | |
-| `rolling_mean`, `rolling_std` | over the newest bars | `window` |
+| `rolling_sum`, `rolling_mean`, `rolling_std` | over the newest bars | `window`, `min_bars`, `within` |
+| `session_sum` | sum of a pipe's field since the session opened | |
+| `session_bar` | number of bars before this one in the session | |
+| `past_sessions_mean` | mean of a field in each of the last finished sessions, averaged | `sessions` |
 | `rank` | place among the symbols, from -1 to 1 | |
 | `market_mean` | mean over the symbols | |
 | `trees` | prediction of LightGBM trees; several models are averaged | `data` |
-| `long_short` | weights: long the top share of symbols, short the bottom | `fraction` |
+| `long_short` | weights: long the top share of symbols, short the bottom | `fraction`, `min_symbols` |
 
-More types come with the runner. Trees may be binary, ranking or plain regression models with
+- `within = "session"` keeps a layer from looking back past the session's open.
+- `min_bars` lets a window start with fewer bars than `window`, which is otherwise the least.
+- `min_symbols` holds nothing when fewer symbols have a score.
+
+Trees may be binary, ranking or plain regression models with
 numeric features. If their feature names are the names in `of`, the order has to match too.
 
 From these references the compiler works out, and writes into the file:
 
 - **which layers each pipe feeds**, so a missing input can be traced to what it affects;
-- **how much history each pipe needs**: here 31 bars of `bars.close`, because of `r30`;
+- **how much history each pipe needs**: here 31 bars of `bars`, because of `r30`;
 - **the order to run the layers in.**
 
 It refuses a recipe in which a layer uses a pipe or field that is not declared, a pipe or field is
@@ -142,6 +151,37 @@ in the same shape, so a backtest and live trading run the same model on the same
 
 Several pipes can share one connector, and several deployments can share one feed.
 
+## Running a model
+
+From Python, in a project that has Rust installed:
+
+```sh
+pip install "git+https://github.com/sjblanc0/strata-harness#subdirectory=strata-compile/python"
+```
+
+```python
+import strata
+
+model = strata.build(recipe, universe=["AAA", "BBB"], through="2024-06-28", data={"trees": text})
+model.save("day.strata")
+
+model = strata.load("day.strata")
+weights = model.run({"bars": {"close": close, "volume": volume}, "quotes": {"bid": bid, "ask": ask}})
+```
+
+`run` returns `{symbol: weight}`. Arrays are bars x symbols, in the order of `model.universe`, with
+the oldest bar first and NaN where there is nothing; a pipe for the market has one column. If a layer
+works by session, add `"session"` to the pipe: one whole number for each bar, which changes when a
+new session starts. `model.layers(...)` takes the same input and returns the newest value of every
+layer, to see how a decision came about.
+
+- A symbol's **bars** are the ones in which every field of the pipe has a value. A minute without a
+  trade is not a bar, and "5 bars back" does not count it.
+- A symbol without the newest bar of a regular pipe **sits out**: it is not ranked and gets no
+  weight. With `if_missing = "blank"` it takes part.
+- The caller gives the model finished bars only, and applies `decide`, `flat_from`, `max_age`, `wait`
+  and `skip_decision`. The harness will do that (*planned*).
+
 ## What stays in the deployment
 
 Keys, account details, position and loss limits, and order handling. They are never in a `.strata`
@@ -149,16 +189,17 @@ file, so a bad export cannot loosen its own limits.
 
 ## The file
 
+The file is binary. Opened in an editor it shows nothing readable; `strata show` describes it.
+
 | Part | |
 |---|---|
-| Header | magic bytes, format version, length and SHA-256 of the description |
-| Description | JSON: recipe, last training day, symbols, what the compiler worked out, and the place and SHA-256 of all data |
-| Data | trained numbers, as raw binary |
+| Header | magic bytes, format version, length, and SHA-256 of the contents |
+| Contents, compressed | the recipe, last training day, symbols and what the compiler worked out, then the trained numbers |
 | Samples (*planned*) | a few saved inputs with the weights they must produce |
 
 The exact layout is at the top of [`src/file.rs`](src/file.rs). The same model always gives the same
 bytes, and no byte can change without the file being refused. Reading a file repeats every check the
 compiler made, so a file that could not have been compiled cannot be loaded either.
 
-A `.strata` file holds no executable code, and it is not encrypted: whoever has it can read the
-recipe.
+A `.strata` file holds no executable code, and it is not encrypted: whoever has it can get
+the recipe out with `strata show`. Keep files of private models private.

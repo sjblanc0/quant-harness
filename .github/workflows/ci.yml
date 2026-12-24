@@ -13,9 +13,12 @@ jobs:
         working-directory: strata-compile
     steps:
       - uses: actions/checkout@v4
-      - run: cargo fmt --check
-      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo fmt --all --check
+      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - run: cargo test --locked
+      - uses: astral-sh/setup-uv@v5
+      - run: uv run --locked pytest -q
+        working-directory: strata-compile/python
   test:
     runs-on: ubuntu-latest
     defaults:
