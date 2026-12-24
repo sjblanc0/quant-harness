@@ -59,8 +59,8 @@ my-desk/
 ## This repository
 
 - [`harness/`](harness) is the Python package: schedules, data, brokers, records, command line.
-- [`modelfmt/`](modelfmt) will hold **Strata**, a file format and compiler for layered models. For
-  now it is a [draft specification](modelfmt/README.md).
+- [`strata-compile/`](strata-compile) will hold **Strata**, a file format and compiler for layered models. For
+  now it is a [draft specification](strata-compile/README.md).
 
 ## Schedules
 

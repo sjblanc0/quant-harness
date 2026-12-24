@@ -19,5 +19,5 @@ jobs:
       - uses: astral-sh/setup-uv@v5
       - run: uv sync --python ${{ matrix.python }}
       - run: uv run ruff check --config pyproject.toml . ../examples ../docs
-      - run: uv run ruff format --check --config pyproject.toml . ../examples ../docs ../modelfmt
+      - run: uv run ruff format --check --config pyproject.toml . ../examples ../docs ../strata-compile
       - run: uv run pytest -q
