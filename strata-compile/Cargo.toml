@@ -33,8 +33,5 @@ opt-level = 1
 [profile.test.package."*"]
 opt-level = 2
 
-[profile.release]
-lto = true
-
 [lints.rust]
 unsafe_code = "forbid"
