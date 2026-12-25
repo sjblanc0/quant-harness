@@ -15,13 +15,17 @@ from .schedule import Schedule, daily
 Targets = Mapping[str, float] | pd.Series | None
 
 
+class NoNewModel(Exception):
+    """Raise it in ``fit`` to stay with the current model. That is no failure."""
+
+
 @dataclass
 class Context:
     """Everything a model may know at one scheduled moment, and nothing later."""
 
     now: pd.Timestamp
     symbols: list[str]
-    fitted: Any = None  # the model in charge: what fit() returned, after load()
+    fitted: Any = None  # the model in charge: what fit() returned, after load(). None at first
     account: Account | None = None  # None while fitting: a fit must not depend on positions
     state: dict[str, Any] = field(default_factory=dict)  # JSON-able memory between decisions
     closes_at: pd.Timestamp | None = None  # end of the current or latest session

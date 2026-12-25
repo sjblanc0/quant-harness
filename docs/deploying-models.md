@@ -91,6 +91,9 @@ any position in it. Backtests do not wait: where live trading would wait, they s
 
 ## Updating a model
 
+To let the harness train new versions, see [Refitting](refitting.md#strata-models). To provide them yourself, follow this
+section.
+
 Install the new version under the same name:
 
 ```sh

@@ -11,11 +11,23 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+from ._job import Job, job
 from ._strata import Model, cli, from_bytes, load
 from ._strata import build as _build
 from ._strata import expand as _expand
 
-__all__ = ["Model", "build", "cli", "expand", "from_bytes", "linear", "load", "states"]
+__all__ = [
+    "Job",
+    "Model",
+    "build",
+    "cli",
+    "expand",
+    "from_bytes",
+    "job",
+    "linear",
+    "load",
+    "states",
+]
 
 
 def build(

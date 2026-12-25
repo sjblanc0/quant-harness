@@ -54,6 +54,15 @@ of the same name is replaced.
 |---|---|
 | `--as NAME` | Install under a different name |
 
+### `strata train NAME`
+
+[Train](refitting.md#strata-models) a Strata model now and save it to a file, without activating it.
+
+| Option | Description |
+|---|---|
+| `-o`, `--out FILE` | Output file. Default: `NAME.strata` |
+| `--inputs DIR` | Do not train. Write the data and settings that a training gets to a new directory |
+
 ### `strata data`
 
 List the [collected data](collected-data.md), its period and size, and problems with collecting it.

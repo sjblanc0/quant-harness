@@ -14,7 +14,7 @@ import pandas as pd
 
 from .broker import Account, Broker, Order, OrderRejected
 from .data import Market, StaleData
-from .model import Context, Model, Targets
+from .model import Context, Model, NoNewModel, Targets
 from .schedule import Schedule
 from .store import Store
 
@@ -195,7 +195,7 @@ class Engine:
             self.store.record(self.key, "fit", at, "skipped", "the previous fit is still running")
             return
         self.store.record(self.key, "fit", at, "started")
-        self._training = _Training(copy.copy(self.model), self._context(at))
+        self._training = _Training(copy.copy(self.model), self._context(at, fitted=self.fitted))
         self._finish_training(wait=self.grace.total_seconds())
 
     def _finish_training(self, wait: float | None = 0.0) -> None:
@@ -211,6 +211,8 @@ class Engine:
             if job.problem:
                 raise job.problem
             new = self.store.save_fit(self.key, at, job.fitted, self.keep)
+        except NoNewModel as why:
+            self.store.record(self.key, "fit", at, "done", str(why) or "no new model")
         except Exception as problem:
             log.error("%s: fit at %s failed", self.key, at, exc_info=problem)
             detail = f"{type(problem).__name__}: {problem}"
@@ -314,7 +316,10 @@ class Engine:
         return Context(at, symbols, closes_at=closes_at, _bars=view, _tables=tables, **extra)
 
     def _fit(self, at: pd.Timestamp) -> tuple[str, str]:
-        self.fitted = self.model.load(self.model.fit(self._context(at)))
+        try:
+            self.fitted = self.model.load(self.model.fit(self._context(at, fitted=self.fitted)))
+        except NoNewModel as why:
+            return "done", str(why) or "no new model"
         return "done", ""
 
     def _require_whole_bars(self, at: pd.Timestamp) -> None:
