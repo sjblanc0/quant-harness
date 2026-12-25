@@ -216,12 +216,19 @@ fn expand(recipe: &str) -> PyResult<String> {
     strata_core::expand(recipe).map_err(refuse)
 }
 
+/// The syntax tree of a script as JSON, for the tests that compare it with Python's.
+#[pyfunction]
+fn _syntax(script: &str) -> PyResult<String> {
+    strata_core::syntax_of("script", script).map_err(refuse)
+}
+
 #[pymodule]
 fn _strata(m: &Bound<PyModule>) -> PyResult<()> {
     m.add_class::<Model>()?;
     m.add_function(wrap_pyfunction!(build, m)?)?;
     m.add_function(wrap_pyfunction!(expand, m)?)?;
     m.add_function(wrap_pyfunction!(cli, m)?)?;
+    m.add_function(wrap_pyfunction!(_syntax, m)?)?;
     m.add_function(wrap_pyfunction!(load, m)?)?;
     m.add_function(wrap_pyfunction!(run_network, m)?)?;
     m.add_function(wrap_pyfunction!(from_bytes, m)?)
