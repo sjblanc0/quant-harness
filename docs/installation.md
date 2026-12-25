@@ -41,25 +41,13 @@ strata init
 To keep everything in a single directory instead, create a [workspace](getting-started.md) with
 `strata new`.
 
-### Running as a user service
-
-On Linux with systemd:
-
-```sh
-mkdir -p ~/.config/systemd/user
-cp packaging/systemd/user/strata.service ~/.config/systemd/user/
-systemctl --user enable --now strata
-loginctl enable-linger
-```
-
-`enable-linger` keeps the service running after you log out.
-
-On macOS, no service definition is provided. Run the daemon in the background with `strata up -d`.
+Start the daemon with `strata up -d`. See [Running continuously](operations.md#running-continuously)
+for servers.
 
 ## System installation
 
-These steps install strata-harness as a systemd service on Linux. Run them as root from the
-repository root.
+A system installation is shared by all users. It keeps its configuration in `/etc/strata` and its
+records in `/var/lib/strata`. Run these steps as root from the repository root.
 
 1. Install the program:
 
@@ -69,20 +57,16 @@ repository root.
    ln -s /opt/strata/bin/strata /usr/local/bin/strata
    ```
 
-2. Create the service account and install the unit:
+2. Create an account for the daemon, so that it does not run as root. On Linux:
 
    ```sh
-   cp packaging/systemd/strata.sysusers /etc/sysusers.d/strata.conf
-   cp packaging/systemd/strata.service /etc/systemd/system/
-   systemd-sysusers
-   strata init
+   useradd --system --home-dir /var/lib/strata strata
    ```
 
-3. Create the credentials file and add the [broker keys](configuration.md#environment-variables), one
-   `NAME=value` per line:
+3. Create the configuration:
 
    ```sh
-   install -m 600 /dev/null /etc/strata/credentials.env
+   strata init
    ```
 
 4. Install a model, and create a [deployment](configuration.md#deployment-files) in
@@ -92,38 +76,14 @@ repository root.
    strata install day-1.strata
    ```
 
-5. Start the service:
+5. Start the daemon, with the [broker keys](configuration.md#environment-variables) in its environment:
 
    ```sh
-   systemctl enable --now strata
+   strata up -d
    ```
 
-### Managing the service
-
-| Command | Description |
-|---|---|
-| `sudo strata status` | Show the state of all deployments |
-| `systemctl restart strata` | Apply changes to deployments or settings |
-| `journalctl -u strata` | Show the daemon log |
-| `systemctl edit strata` | Override unit settings |
-
-### Permissions
-
-The daemon runs as the `strata` user, which can write only to `/var/lib/strata`. When run as root,
-commands that access records switch to the owner of that directory.
-
-`credentials.env` is read by the service only. Commands run by hand, such as `strata backtest`, take
-credentials from their own environment.
-
-### Enabling live trading
-
-Live trading requires the `--live` flag. Add it with `systemctl edit strata`:
-
-```ini
-[Service]
-ExecStart=
-ExecStart=/usr/local/bin/strata up --live -w /etc/strata
-```
+`strata init` gives `/var/lib/strata` to the `strata` account. When run as root, commands that access
+records, including `strata up`, switch to the owner of that directory.
 
 ## See also
 
