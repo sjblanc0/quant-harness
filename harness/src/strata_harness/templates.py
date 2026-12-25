@@ -1,4 +1,4 @@
-"""What ``harness new`` writes."""
+"""What ``strata new`` writes."""
 
 MODEL = '''"""An example: hold whatever is above its own average. Replace it with your own."""
 
@@ -28,7 +28,7 @@ class EveryMinute(AboveAverage):
 
 DEPLOYMENT = """model = "models.example:AboveAverage"
 symbols = ["AAA", "BBB", "CCC", "DDD"]
-mode = "paper"              # "live" trades real money, and also needs `harness up --live`
+mode = "paper"              # "live" trades real money, and also needs `strata up --live`
 
 [params]
 days = 100
@@ -57,9 +57,36 @@ use = "synthetic"
 freq = "1m"
 """
 
-IGNORE = """.harness/
+IGNORE = """.strata/
 .env
 __pycache__/
+"""
+
+SETTINGS = """# What every deployment here uses unless its own file says otherwise.
+# Remove a "#" to set something.
+
+[defaults]
+# calendar = "XNYS"
+# grace = "10m"             # a decision later than this is skipped, not traded
+# cash = 100_000            # starting cash of the simulated broker
+# record = 200              # decisions to keep for `strata replay`
+
+[defaults.data]
+# use = "alpaca"
+# freq = "1m"
+
+[defaults.broker]
+# use = "alpaca"
+
+[defaults.costs]
+# bps = 5
+
+[defaults.limits]
+# max_gross = 1.0
+# max_drawdown = 0.25
+
+[ui]
+# port = 8788
 """
 
 FILES = {

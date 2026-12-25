@@ -32,12 +32,12 @@ class AlreadyRunning(ConfigError):
 @contextmanager
 def only_one(ws: Workspace):
     """Hold the workspace lock, so that nothing is ever traded twice."""
-    ws.state.mkdir(parents=True, exist_ok=True)
+    ws.make_state()
     with open(ws.state / "daemon.lock", "a+") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as busy:
-            raise AlreadyRunning("the harness is already running in this workspace") from busy
+            raise AlreadyRunning(f"strata is already running for {ws.root}") from busy
         lock.truncate(0)
         lock.write(str(os.getpid()))
         lock.flush()
@@ -76,7 +76,7 @@ def stop(ws: Workspace, timeout: float = 60.0) -> bool:
 
 def check(deployments: list[Deployment], allow_live: bool) -> None:
     if not deployments:
-        raise ConfigError("nothing to run: add a file to deployments/")
+        raise ConfigError("nothing to run: there is no file in deployments/")
     live = [d.name for d in deployments if d.mode == "live"]
     if live and not allow_live:
         raise ConfigError(f"{live} would trade real money; pass --live to allow it")

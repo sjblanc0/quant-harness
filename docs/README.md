@@ -1,0 +1,33 @@
+# Documentation
+
+## Guides
+
+| Page | Description |
+|---|---|
+| [Installation](installation.md) | Install for a user or as a system service |
+| [Getting started](getting-started.md) | Run the example workspace |
+| [Writing models](writing-models.md) | Implement, backtest and deploy a Python model |
+| [Compiling models](compiling-models.md) | Export a trained model to a `.strata` file |
+| [Deploying Strata models](deploying-models.md) | Run a `.strata` file |
+| [Refitting](refitting.md) | Retrain on a schedule, manage versions and roll back |
+| [Operations](operations.md) | Paper and live trading, monitoring and troubleshooting |
+| [Custom feeds](custom-feeds.md) | Supply your own data to a Strata model |
+| [Extending](extending.md) | Add data sources, brokers, tables and trainers |
+
+## Reference
+
+| Page | Description |
+|---|---|
+| [Configuration](configuration.md) | File locations, deployment files and `config.toml` |
+| [Command line](cli.md) | `strata` commands and options |
+| [Strata format](strata-format.md) | Recipes, pipes, layers and the file format |
+
+## Concepts
+
+| Term | Meaning |
+|---|---|
+| Model | Code or a compiled file that produces target weights |
+| Deployment | A TOML file that runs one model on given symbols, data, broker and limits |
+| Workspace | A directory containing models, deployments and records |
+| Feed | A source of data for one input of a Strata model |
+| Refit | A scheduled retraining that produces a new model version |

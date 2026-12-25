@@ -1,0 +1,18 @@
+[package]
+name = "strata-python"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+publish = false
+
+[lib]
+name = "_strata"
+crate-type = ["cdylib"]
+# `cargo test` would link without Python; pytest covers this crate.
+test = false
+doctest = false
+
+[dependencies]
+numpy = "0.30"
+pyo3 = { version = "0.30", features = ["abi3-py311"] }
+strata-core = { package = "strata-compile", path = ".." }

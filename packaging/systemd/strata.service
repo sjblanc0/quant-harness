@@ -1,0 +1,34 @@
+# The system's daemon: /etc/systemd/system/strata.service
+[Unit]
+Description=Strata: run trading models on a schedule
+Documentation=https://github.com/sjblanc0/strata-harness
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+User=strata
+Group=strata
+ExecStart=/usr/local/bin/strata up -w /etc/strata
+# Broker keys, one NAME=value on each line. Only root needs to read it: chmod 600.
+EnvironmentFile=-/etc/strata/credentials.env
+StateDirectory=strata
+StateDirectoryMode=0700
+Restart=on-failure
+RestartSec=10
+# It finishes the decision it is working on before it stops.
+TimeoutStopSec=90
+
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictSUIDSGID=yes
+LockPersonality=yes
+
+[Install]
+WantedBy=multi-user.target

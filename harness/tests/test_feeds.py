@@ -333,7 +333,7 @@ def test_a_feed_has_to_return_a_table():
 
 
 def test_the_guide_to_writing_a_feed_works(tmp_path, monkeypatch, capsys):
-    guide = (Path(__file__).parents[2] / "docs" / "your-own-feed.md").read_text()
+    guide = (Path(__file__).parents[2] / "docs" / "custom-feeds.md").read_text()
     code, trial = re.findall(r"```python\n(.*?)```", guide, re.S)
     settings = tomllib.loads(re.search(r"```toml\n(.*?)```", guide, re.S)[1])
     monkeypatch.setattr("sys.path", list(sys.path))

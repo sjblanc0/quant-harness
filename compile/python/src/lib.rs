@@ -1,0 +1,201 @@
+//! The compiled half of the Python package `strata`. The other half is in `strata/__init__.py`.
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+use numpy::{PyArray1, PyReadonlyArray1, PyReadonlyArray2};
+use pyo3::exceptions::{PyOSError, PyValueError};
+use pyo3::prelude::*;
+use strata_core::{Feed, Network, Outcome, Problems, Shape};
+
+fn refuse(problem: Problems) -> PyErr {
+    PyValueError::new_err(problem.to_string())
+}
+
+/// A compiled model.
+#[pyclass(frozen, module = "strata")]
+struct Model(strata_core::Model);
+
+/// One pipe's data, copied into rows x symbols order.
+struct Table {
+    rows: usize,
+    fields: BTreeMap<String, Vec<f64>>,
+    session: Vec<i64>,
+}
+
+#[pymethods]
+impl Model {
+    #[getter]
+    fn name(&self) -> &str {
+        &self.0.recipe().name
+    }
+
+    /// When it decides, such as "every 30m from open+6m".
+    #[getter]
+    fn decide(&self) -> &str {
+        &self.0.recipe().decide
+    }
+
+    /// From this moment of the session on it holds nothing, or None.
+    #[getter]
+    fn flat_from(&self) -> Option<&str> {
+        self.0.recipe().flat_from.as_deref()
+    }
+
+    /// Last day of data it was trained on.
+    #[getter]
+    fn through(&self) -> &str {
+        self.0.through()
+    }
+
+    /// The symbols it trades: the columns of the arrays that `run` takes.
+    #[getter]
+    fn universe(&self) -> Vec<String> {
+        self.0.universe().to_vec()
+    }
+
+    /// Everything about it except the trained data, as JSON text.
+    fn describe(&self) -> String {
+        self.0.to_json().to_string()
+    }
+
+    /// What it needs and does, in a few lines.
+    fn summary(&self) -> String {
+        strata_core::summary(&self.0)
+    }
+
+    fn to_bytes(&self) -> std::borrow::Cow<'_, [u8]> {
+        self.0.to_bytes().into()
+    }
+
+    /// Write a .strata file in one step, so nobody ever reads half a model.
+    fn save(&self, path: PathBuf) -> PyResult<()> {
+        strata_core::write(&path, &self.0.to_bytes()).map_err(PyOSError::new_err)
+    }
+
+    /// Target weights by symbol, from {pipe: {field: array}}.
+    ///
+    /// Arrays are bars x symbols, oldest bar first, with NaN where there is nothing; a pipe for
+    /// the market has one column. "session" is a list of whole numbers, one per bar, that change
+    /// with the session. Symbols that sit out are left out of the result.
+    fn run(&self, py: Python, pipes: Pipes) -> PyResult<BTreeMap<String, f64>> {
+        let out = self.outcome(py, pipes)?;
+        let taken = self.0.universe().iter().zip(out.weights).zip(out.active);
+        Ok(taken.filter(|(_, active)| *active).map(|((s, w), _)| (s.clone(), w)).collect())
+    }
+
+    /// The newest value of every layer, to see how a decision came about.
+    fn layers<'py>(
+        &self,
+        py: Python<'py>,
+        pipes: Pipes,
+    ) -> PyResult<BTreeMap<String, Bound<'py, PyArray1<f64>>>> {
+        let out = self.outcome(py, pipes)?;
+        Ok(out.layers.into_iter().map(|(k, v)| (k, PyArray1::from_vec(py, v))).collect())
+    }
+
+    fn __repr__(&self) -> String {
+        format!("<strata.Model {} through {}>", self.name(), self.through())
+    }
+}
+
+type Pipes<'py> = BTreeMap<String, BTreeMap<String, Bound<'py, PyAny>>>;
+
+impl Model {
+    fn outcome(&self, py: Python, pipes: Pipes) -> PyResult<Outcome> {
+        let tables = pipes
+            .into_iter()
+            .map(|(name, fields)| Ok((name, Table::read(fields)?)))
+            .collect::<PyResult<BTreeMap<_, _>>>()?;
+        // Python can do other work meanwhile.
+        py.detach(|| {
+            let feeds = tables.iter().map(|(name, t)| {
+                let fields = t.fields.iter().map(|(k, v)| (k.clone(), &v[..])).collect();
+                (name.clone(), Feed { rows: t.rows, fields, session: &t.session })
+            });
+            self.0.run(&feeds.collect())
+        })
+        .map_err(refuse)
+    }
+}
+
+impl Table {
+    fn read(fields: BTreeMap<String, Bound<PyAny>>) -> PyResult<Table> {
+        let mut table = Table { rows: 0, fields: BTreeMap::new(), session: vec![] };
+        for (name, array) in fields {
+            if name == "session" {
+                table.session = array.extract::<PyReadonlyArray1<i64>>()?.as_array().to_vec();
+                continue;
+            }
+            let array: PyReadonlyArray2<f64> = array.extract()?;
+            let array = array.as_array();
+            if !table.fields.is_empty() && table.rows != array.nrows() {
+                return Err(PyValueError::new_err("a pipe's fields must have equal shapes"));
+            }
+            table.rows = array.nrows();
+            table.fields.insert(name, array.iter().copied().collect());
+        }
+        Ok(table)
+    }
+}
+
+/// Compile a recipe, in TOML or JSON. `data` holds LightGBM text, linear models as JSON or ONNX.
+#[pyfunction]
+fn build(
+    recipe: &str,
+    universe: Vec<String>,
+    through: &str,
+    data: BTreeMap<String, Vec<u8>>,
+    all_width: Option<u64>,
+    widths: BTreeMap<String, u64>,
+) -> PyResult<Model> {
+    let widths = strata_core::Widths { all: all_width, layers: widths };
+    strata_core::build_with(recipe, &data, universe, through, &widths).map(Model).map_err(refuse)
+}
+
+/// Run `strata compile` or another command of the compiler: what it said, and its exit code.
+#[pyfunction]
+fn cli(args: Vec<String>) -> (String, u8) {
+    let said = strata_core::cli("strata", &args);
+    (said.text, said.code)
+}
+
+/// Read and check a .strata file.
+#[pyfunction]
+fn load(path: PathBuf) -> PyResult<Model> {
+    let bytes =
+        std::fs::read(&path).map_err(|e| PyOSError::new_err(format!("{}: {e}", path.display())))?;
+    strata_core::Model::from_bytes(&bytes).map(Model).map_err(refuse)
+}
+
+/// The same from bytes already in memory.
+#[pyfunction]
+fn from_bytes(bytes: &[u8]) -> PyResult<Model> {
+    strata_core::Model::from_bytes(bytes).map(Model).map_err(refuse)
+}
+
+/// Run an ONNX network by itself. `values` is symbols x bars x features, one after another.
+#[pyfunction]
+fn run_network(
+    onnx: &[u8],
+    values: PyReadonlyArray1<f32>,
+    mask: Vec<bool>,
+    history: Option<usize>,
+    features: usize,
+    together: bool,
+) -> PyResult<Vec<f64>> {
+    let shape = Shape { symbols: mask.len(), history, features, together };
+    let network = Network::from_onnx(onnx).map_err(PyValueError::new_err)?;
+    let values = values.as_array().to_vec();
+    network.try_out(shape, &values, &mask).map_err(PyValueError::new_err)
+}
+
+#[pymodule]
+fn _strata(m: &Bound<PyModule>) -> PyResult<()> {
+    m.add_class::<Model>()?;
+    m.add_function(wrap_pyfunction!(build, m)?)?;
+    m.add_function(wrap_pyfunction!(cli, m)?)?;
+    m.add_function(wrap_pyfunction!(load, m)?)?;
+    m.add_function(wrap_pyfunction!(run_network, m)?)?;
+    m.add_function(wrap_pyfunction!(from_bytes, m)?)
+}

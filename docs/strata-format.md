@@ -1,0 +1,296 @@
+# Strata format
+
+Strata is a binary format for layered trading models. A model is written as a recipe of pipes and
+layers, and compiled together with its trained data into a `.strata` file.
+
+```
+feeds                   pipes         layers                          output
+alpaca bars      ──>    bars    ──>   return, rank ─┐
+alpaca quotes    ──>    quotes  ──>   spread ───────┴─> trees ─> book ─> target weights
+```
+
+For a tutorial, see [Compiling models](compiling-models.md).
+
+## Recipes
+
+A recipe is a TOML file, or a Python dictionary with the same structure.
+
+```toml
+name = "day-1"
+decide = "every 30m from open+6m to close-10m"
+flat_from = "close-30m"
+```
+
+| Key | Required | Description |
+|---|---|---|
+| `name` | yes | Name of the model |
+| `decide` | yes | Decision schedule |
+| `flat_from` | no | Time from which the model holds no positions for the rest of the session |
+| `pipes` | yes | Inputs |
+| `layers` | yes | Computations |
+| `output.weights` | yes | Layer that provides the target weights |
+
+`decide` accepts these forms:
+
+- `every 30m from open+6m to close-10m`
+- `daily at close+5m`
+- `every 5 sessions at close+5m`
+
+## Pipes
+
+A pipe declares an input of the model. The [deployment](deploying-models.md#connecting-feeds) connects
+it to a feed.
+
+```toml
+[pipes.bars]
+fields = ["close", "volume"]
+per = "symbol"
+every = "1m"
+
+[pipes.quotes]
+fields = ["bid", "ask"]
+per = "symbol"
+every = "1m"
+if_missing = "skip_symbol"
+
+[pipes.fundamentals]
+fields = ["book_value"]
+per = "symbol"
+every = "irregular"       
+max_age = "200D"
+if_missing = "blank"
+```
+
+| Key | Default | Description |
+|---|---|---|
+| `fields` | required | Names of the fields |
+| `per` | required | `"symbol"`, or `"market"` for one series shared by all symbols |
+| `every` | required | Bar length, or `"irregular"` |
+| `if_missing` | `"wait"` | Behavior when data is missing. See [Missing data](deploying-models.md#missing-data) |
+| `max_age` | none | Irregular pipes: maximum age of a value, measured from the time it describes |
+| `gaps` | | `"keep"` retains rows with missing values. See [Gaps](#gaps) |
+| `from` | | `"portfolio"` provides current positions. See [Portfolio pipes](#portfolio-pipes) |
+
+Pipes can have different bar lengths. A layer sees the latest value of each pipe that was known at the
+time of the decision.
+
+### Gaps
+
+By default, a row counts as a bar of a symbol only if all of its fields have values. A lookback of five
+bars therefore skips missing days.
+
+With `gaps = "keep"`, every row counts for every symbol, and values can be missing. This is required for
+rolling computations over cross-sectional layers, such as the volatility of a market average.
+
+### Portfolio pipes
+
+A pipe with `from = "portfolio"` provides the current weights, with zero for symbols that are not held.
+It does not need a feed.
+
+```toml
+[pipes.held]
+fields = ["weight"]
+per = "symbol"
+every = "irregular"
+from = "portfolio"
+```
+
+## Layers
+
+A layer computes values from its inputs, listed in `of`. An input is a field of a pipe, a whole pipe or
+another layer.
+
+```toml
+[layers]
+r5     = { type = "return", of = "bars.close", bars = 5 }
+r30    = { type = "return", of = "bars.close", bars = 30 }
+volume = { type = "log1p", of = "bars.volume" }
+rank5  = { type = "rank", of = "r5" }
+spread = { type = "spread_bps", of = "quotes" }
+value  = { type = "ratio", of = ["fundamentals.book_value", "bars.close"] }
+score  = { type = "trees", of = ["r5", "r30", "volume", "rank5", "spread", "value"], data = "trees" }
+book   = { type = "long_short", of = "score", fraction = 0.2 }
+
+[output]
+weights = "book"
+```
+
+### Layer types
+
+**Elementwise**
+
+| Type | Result | Settings |
+|---|---|---|
+| `return` | Fractional change over a number of bars | `bars`, `within` |
+| `log`, `log1p` | Natural logarithm of `x` or `1 + x` | |
+| `ratio`, `difference` | First input divided by, or minus, the second | |
+| `formula` | [Expression](#formulas) over the inputs | `value` |
+| `lag` | Value a number of bars earlier | `bars`, `within` |
+| `fill` | The input, with missing values replaced by `value` | `value` |
+| `spread_bps` | Bid-ask spread in basis points, from a pipe with `bid` and `ask` | |
+
+**Rolling**
+
+| Type | Result | Settings |
+|---|---|---|
+| `rolling_sum`, `rolling_mean`, `rolling_std`, `rolling_median`, `rolling_max`, `rolling_min` | Statistic over the window | `window`, `min_bars`, `within` |
+| `rolling_beta` | Regression slope of the first input on the second | `window`, `min_bars`, `within` |
+| `rolling_residual` | Latest residual of that regression | `window`, `min_bars`, `within` |
+| `ewm_std` | Exponentially weighted standard deviation | `window`, `decay` |
+| `wilder_mean` | Wilder's moving average, as used in RSI and ATR | `window`, `history` |
+| `drawdown` | Drawdown from the highest level in the window, computed from returns | `window`, `min_bars`, `within` |
+
+**Session**
+
+| Type | Result | Settings |
+|---|---|---|
+| `session_sum` | Sum of a field since the open | |
+| `session_bar` | Number of earlier bars in the session | |
+| `past_sessions_mean` | Average of the means of the last completed sessions | `sessions` |
+
+**Cross-sectional**
+
+| Type | Result | Settings |
+|---|---|---|
+| `rank` | Rank among symbols, scaled from -1 to 1 | |
+| `rank_share` | Percentile rank among symbols; the highest is 1 | |
+| `place` | Ordinal rank; the highest value is 1 | |
+| `market_mean`, `market_sum`, `market_std` | Statistic over all symbols | |
+| `market_quantile` | Quantile over all symbols | `share` |
+
+**Models**
+
+| Type | Result | Settings |
+|---|---|---|
+| `trees` | Prediction of a LightGBM model | `data` |
+| `linear` | Weighted sum, optionally passed through a sigmoid | `data` |
+| `network` | Output of a neural network | `data`, `history`, `symbols` |
+
+If `data` lists several models, their predictions are averaged.
+
+**Portfolio**
+
+| Type | Result | Settings |
+|---|---|---|
+| `long_short` | Long the top share of symbols and short the bottom | `fraction`, `min_symbols` |
+| `keep_top` | 1 for selected symbols, otherwise 0. Inputs: score, current weights, share that can enter, share that can stay | `min_enter`, `min_stay` |
+| `capped` | Weights proportional to the input, with a maximum. An optional second input sets the total, which is 1 by default | `cap`, `min_symbols` |
+| `rebalance` | The first input, or the second (current weights) if no weight changes by `least` or more and no position is closed | `least` |
+
+### Settings
+
+| Setting | Description |
+|---|---|
+| `bars` | Number of bars to look back |
+| `window` | Number of bars in the window |
+| `min_bars` | Minimum number of bars in the window. Default: `window` |
+| `within` | `"session"` limits the lookback to the current session |
+| `history` | `network`: number of bars passed to the network. `wilder_mean`: number of bars before the decision at which the average starts |
+| `decay` | Weight of each bar relative to the next |
+| `symbols` | `"together"` passes all symbols to the network at once |
+| `min_symbols` | `long_short`: holds nothing below this number of symbols. `capped`: below this number, the cap becomes an equal share |
+| `min_enter`, `min_stay` | Minimum number of symbols that can enter or stay, regardless of the share |
+| `width` | All layers. See [Numeric width](#numeric-width) |
+
+### Formulas
+
+```toml
+spread = { type = "formula", of = ["bars.high", "bars.low"], value = "log(bars.high / bars.low) ^ 2" }
+liquid = { type = "formula", of = ["score", "volume"], value = "if(volume >= 1e6, score, nan)" }
+```
+
+A formula is evaluated for each symbol and bar. It must use every input listed in `of`.
+
+| | |
+|---|---|
+| Arithmetic | `+`, `-`, `*`, `/`, `^` |
+| Comparison | `<`, `<=`, `>`, `>=`, `==`, `!=` |
+| Logic | `and`, `or`, `not` |
+| Functions | `abs`, `exp`, `log`, `log1p`, `sqrt`, `floor`, `min`, `max`, `missing(x)`, `if(condition, then, else)` |
+| Constants | Numbers, `nan` |
+
+Comparisons with a missing value are false. Other operations on a missing value return a missing value.
+
+### Numeric width
+
+Layers compute in 64-bit floating point. Set `width = 32` to round the result of a layer to 32 bits, for
+example to match ranks computed from 32-bit data.
+
+The width can be set in the recipe or at compile time:
+
+```python
+strata.build(..., width=32)  # all layers without a width in the recipe
+strata.build(..., width={"momentum": 32})  # overrides the recipe for these layers
+```
+
+The equivalent options are `--width 32` and `--width momentum=32`.
+
+## Trained data
+
+| Layer | Python | Command line |
+|---|---|---|
+| `trees` | LightGBM booster, or its text dump | LightGBM text file |
+| `network` | PyTorch module, or ONNX bytes | ONNX file |
+| `linear` | `strata.linear(...)` | JSON file |
+
+Tree models must be binary, ranking or regression models with numeric features. If the feature names
+match the names in `of`, their order must match as well.
+
+A linear model in JSON:
+
+```json
+{"features": ["r5"], "weights": [2.0], "offset": 0.1}
+```
+
+The optional keys are `mean`, `scale` and `sigmoid`.
+
+## Validation
+
+The compiler rejects a recipe if:
+
+- a layer refers to a pipe, field or layer that does not exist
+- a pipe or field is declared but not used
+- a layer receives an unsupported kind of input, such as per-market data where per-symbol data is
+  required
+- layers depend on each other in a cycle
+
+All problems are reported at once. The compiler also derives the execution order, the history required
+from each pipe and the layers that depend on it. `strata show` prints this information.
+
+## Python API
+
+```python
+import strata
+
+model = strata.load("day.strata")
+weights = model.run(
+    {"bars": {"close": close, "volume": volume}, "quotes": {"bid": bid, "ask": ask}}
+)
+```
+
+`run` returns a dictionary of symbol to weight. `layers` takes the same input and returns the latest
+value of every layer.
+
+- Arrays have the shape bars x symbols, in the order of `model.universe`, with the oldest bar first and
+  NaN for missing values. A market pipe has one column.
+- Layers that use sessions need a `"session"` array with one integer per bar, which changes when a new
+  session starts.
+- Symbols without the latest bar are excluded, unless the pipe sets `if_missing = "blank"`.
+- Pass completed bars only. The caller is responsible for applying `decide`, `flat_from`, `max_age` and
+  `if_missing`. The harness does this automatically.
+
+## File structure
+
+| Part | Contents |
+|---|---|
+| Header | Magic bytes, format version, length and SHA-256 checksum |
+| Body (compressed) | Recipe, training date, symbols, execution plan and trained data |
+
+The byte layout is documented in [`file.rs`](../compile/src/file.rs). Compilation is deterministic: the
+same input produces the same bytes. All compiler checks are repeated when a file is loaded.
+
+### Security
+
+A `.strata` file contains no executable code. It is not encrypted: anyone with access to a file can read
+the recipe with `strata show` and extract the trained parameters. Credentials, account details and
+limits are configured in the deployment and are never stored in the file.

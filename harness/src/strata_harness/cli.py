@@ -1,8 +1,10 @@
-"""The ``harness`` command."""
+"""The ``strata`` command."""
 
 from __future__ import annotations
 
 import logging
+import os
+import pwd
 import subprocess
 import sys
 import time
@@ -16,34 +18,62 @@ from rich.console import Console
 from rich.progress import Progress
 from rich.table import Table
 
-from . import daemon
+from . import daemon, installed, places, settings
 from .backtest import backtest as run_backtest
 from .broker import Costs
-from .config import ConfigError, Deployment, Workspace, _make, _newest
-from .exported import SUFFIX
+from .config import ConfigError, Deployment, Workspace, _make, newest
+from .exported import SUFFIX, _strata
 from .report import breakdown, metrics
-from .templates import FILES
+from .templates import FILES, SETTINGS
 
 app = typer.Typer(
-    help="Run trading models on a schedule: backtest, paper and live.",
+    help="Compile trading models and run them on a schedule: backtest, paper and live.",
     no_args_is_help=True,
     add_completion=False,
     pretty_exceptions_enable=False,
 )
 out = Console(highlight=False)
+errors = Console(stderr=True, highlight=False, markup=False)
 
-Root = Annotated[Path, typer.Option("--workspace", "-w", help="Workspace folder.")]
+Root = Annotated[
+    Path | None,
+    typer.Option(
+        "--workspace",
+        "-w",
+        help="Workspace folder. By default this one if it is a workspace, else ~/.config/strata, "
+        "or /etc/strata for root.",
+    ),
+]
 Names = Annotated[list[str] | None, typer.Argument(help="Deployments; all of them by default.")]
 Live = Annotated[bool, typer.Option("--live", help="Allow deployments that trade real money.")]
-HERE = Path(".")
 
 
 def main() -> None:
     try:
         app()
     except ConfigError as problem:
-        out.print(f"[red]{problem}[/]", soft_wrap=True)
+        errors.print(problem, style="red", soft_wrap=True)
         sys.exit(1)
+    except PermissionError as problem:
+        errors.print(
+            f"{problem.filename}: permission denied; it may need sudo", style="red", soft_wrap=True
+        )
+        sys.exit(1)
+
+
+def _open(folder: Path | None) -> Workspace:
+    """The workspace a command is about, and the right to its records."""
+    ws = Workspace(places.find(folder))
+    places.step_down(ws.root)
+    if (ws.root / ".harness").exists() and not ws.state.exists():
+        raise ConfigError(
+            f"{ws.root} has records from before the command was called strata. Stop the old "
+            "daemon, then: mv .harness .strata && mv .strata/harness.db .strata/strata.db"
+        )
+    if ws.state.exists() and not os.access(ws.state, os.R_OK | os.W_OK | os.X_OK):
+        owner = pwd.getpwuid(ws.state.stat().st_uid).pw_name
+        raise ConfigError(f"{ws.state} belongs to {owner}; try again with sudo")
+    return ws
 
 
 def _pick(ws: Workspace, names: list[str] | None) -> list[Deployment]:
@@ -76,8 +106,29 @@ def new(folder: Path) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text)
     out.print(f"Created [bold]{folder}[/]. Next:\n\n  cd {folder}", soft_wrap=True)
-    out.print("  harness backtest example")
-    out.print("  harness up -d\n  harness ui")
+    out.print("  strata backtest example")
+    out.print("  strata up -d\n  strata ui")
+
+
+@app.command()
+def init(workspace: Root = None) -> None:
+    """Set up the folders for yourself in ~/.config/strata, or as root the system's."""
+    root = workspace or (places.SYSTEM if os.geteuid() == 0 else places.user())
+    for folder in (root / "deployments", root / "models"):
+        folder.mkdir(parents=True, exist_ok=True)
+    path = root / places.SETTINGS
+    if not path.exists():
+        path.write_text(SETTINGS)
+    state = Workspace(root).make_state()
+    out.print(f"Settings, deployments and models: {root}\nRecords: {state}", soft_wrap=True)
+    if not places.is_system(root):
+        return
+    try:
+        owner = pwd.getpwnam("strata")
+    except KeyError:
+        out.print("There is no user called strata yet; the daemon should not run as root.")
+        return
+    os.chown(state, owner.pw_uid, owner.pw_gid)
 
 
 @app.command()
@@ -86,10 +137,10 @@ def backtest(
     start: Annotated[str, typer.Option(help="First day.")] = "2015-01-01",
     end: Annotated[str | None, typer.Option(help="Last day; yesterday by default.")] = None,
     by: Annotated[str, typer.Option(help="Breakdown: year, quarter, month or week.")] = "year",
-    workspace: Root = HERE,
+    workspace: Root = None,
 ) -> None:
     """Replay history on the model's own schedule, and again at twice the costs."""
-    ws = Workspace(workspace)
+    ws = _open(workspace)
     d = ws.deployment(name)
     end = end or str((pd.Timestamp.now() - pd.Timedelta("1D")).date())
     model = d.build_model()
@@ -123,7 +174,7 @@ def backtest(
         if r is rows[-1]:
             table.add_section()
     out.print(table)
-    out.print(f"{result.fills} fills. See it with [bold]harness ui[/].")
+    out.print(f"{result.fills} fills. See it with [bold]strata ui[/].")
     if result.halted:
         out.print(f"[yellow]Trading halted partway: {result.halted}[/]")
 
@@ -133,19 +184,18 @@ def up(
     names: Names = None,
     detach: Annotated[bool, typer.Option("--detach", "-d", help="Run in the background.")] = False,
     live: Live = False,
-    workspace: Root = HERE,
+    workspace: Root = None,
 ) -> None:
     """Start the daemon: every deployment runs on its own schedule."""
-    ws = Workspace(workspace)
+    ws = _open(workspace)
     deployments = _pick(ws, names)
     daemon.check(deployments, live)
     if not detach:
         logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
         return daemon.run(ws, deployments, live)
     if daemon.running_pid(ws):
-        raise daemon.AlreadyRunning("the harness is already running in this workspace")
-    ws.state.mkdir(parents=True, exist_ok=True)
-    log = ws.state / "daemon.log"
+        raise daemon.AlreadyRunning(f"strata is already running for {ws.root}")
+    log = ws.make_state() / "daemon.log"
     command = [sys.executable, "-m", "strata_harness", "up", *(names or []), "-w", str(ws.root)]
     with open(log, "a") as sink:
         child = subprocess.Popen(
@@ -165,26 +215,27 @@ def up(
 
 
 @app.command()
-def down(workspace: Root = HERE) -> None:
+def down(workspace: Root = None) -> None:
     """Stop the daemon once it has finished what it is doing. Positions stay open."""
-    stopped = daemon.stop(Workspace(workspace))
+    stopped = daemon.stop(_open(workspace))
     out.print("Stopped." if stopped else "Nothing was running.")
 
 
 @app.command()
-def tick(names: Names = None, live: Live = False, workspace: Root = HERE) -> None:
+def tick(names: Names = None, live: Live = False, workspace: Root = None) -> None:
     """Do whatever is due and exit, for cron instead of the daemon."""
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
-    ws = Workspace(workspace)
+    ws = _open(workspace)
     daemon.tick(ws, _pick(ws, names), live)
 
 
 @app.command()
-def status(workspace: Root = HERE) -> None:
+def status(workspace: Root = None) -> None:
     """Show every deployment: how it is doing and when it next runs."""
     from .web import summary
 
-    ws = Workspace(workspace)
+    ws = _open(workspace)
+    out.print(ws.root, style="dim", soft_wrap=True)
     store = ws.store()
     pid = daemon.running_pid(ws)
     out.print(f"Daemon {'[green]running[/]' if pid else '[yellow]stopped[/]'}")
@@ -216,10 +267,10 @@ def status(workspace: Root = HERE) -> None:
 def log(
     name: str,
     n: Annotated[int, typer.Option("-n", help="How many events.")] = 20,
-    workspace: Root = HERE,
+    workspace: Root = None,
 ) -> None:
     """Show what a deployment has done lately."""
-    ws = Workspace(workspace)
+    ws = _open(workspace)
     d = ws.deployment(name)
     table = Table()
     for column in ("Time", "Event", "Result", "Detail"):
@@ -240,12 +291,12 @@ def replay(
         bool, typer.Option("--all", help="Check every recorded decision instead.")
     ] = False,
     csv: Annotated[Path | None, typer.Option(help="Write all layers and weights here.")] = None,
-    workspace: Root = HERE,
+    workspace: Root = None,
 ) -> None:
     """Run a recorded decision of a .strata model again, and show how it came about."""
     from .replay import replay as run_again
 
-    ws = Workspace(workspace)
+    ws = _open(workspace)
     d, store = ws.deployment(name), ws.store()
     times = store.recordings(d.key)
     if not times:
@@ -270,7 +321,7 @@ def replay(
         found.layers.assign(weight=weights).to_csv(csv)
     out.print(f"{name}, {_when(found.at, d.cal.tz)}, model through {found.through}")
     if found.recorded is None:
-        out.print("[yellow]It did not decide on weights then; harness log says why.[/]")
+        out.print("[yellow]It did not decide on weights then; strata log says why.[/]")
     elif found.same:
         out.print("[green]The same weights as recorded.[/]")
     else:
@@ -298,9 +349,9 @@ def replay(
 
 
 @app.command()
-def models(name: str, workspace: Root = HERE) -> None:
+def versions(name: str, workspace: Root = None) -> None:
     """List the fitted models a deployment keeps, and which one is in charge."""
-    ws = Workspace(workspace)
+    ws = _open(workspace)
     d, store = ws.deployment(name), ws.store()
     active = store.get(d.key, "active")
     table = Table()
@@ -316,10 +367,10 @@ def models(name: str, workspace: Root = HERE) -> None:
 def rollback(
     name: str,
     to: Annotated[str | None, typer.Option(help="A version; the one before by default.")] = None,
-    workspace: Root = HERE,
+    workspace: Root = None,
 ) -> None:
     """Put an older fitted model back in charge, until a refit brings a new one."""
-    ws = Workspace(workspace)
+    ws = _open(workspace)
     store, key = ws.store(), ws.deployment(name).key
     versions = [version for version, _ in store.fits(key)]
     if to is None:
@@ -328,7 +379,7 @@ def rollback(
             raise ConfigError(f"{name} has no older model to go back to")
         to = older[0]
     if to not in versions:
-        raise ConfigError(f"{name} does not keep {to}; see `harness models {name}`")
+        raise ConfigError(f"{name} does not keep {to}; see `strata versions {name}`")
     store.set(key, "active", to)
     out.print(
         f"{name} uses the model from {to} from its next decision, until a refit brings a new one."
@@ -336,15 +387,100 @@ def rollback(
 
 
 @app.command()
-def show(path: Path) -> None:
-    """Describe a .strata model, or the newest one in a folder, without its trained numbers."""
-    out.print_json(_newest(path).describe())
+def show(
+    model: Annotated[str, typer.Argument(help="An installed model, a .strata file or a folder.")],
+    json: Annotated[bool, typer.Option("--json", help="Everything but trained numbers.")] = False,
+    workspace: Root = None,
+) -> None:
+    """Check a .strata model and describe it."""
+    here = Path(model).expanduser()
+    known = here.exists() or not installed.is_name(model)
+    found = newest(str(here.absolute()) if known else model, places.find(workspace))
+    if json:
+        return out.print_json(found.describe())
+    out.print(found.summary(), end="", markup=False, soft_wrap=True)
 
 
 @app.command()
-def refit(name: str, workspace: Root = HERE) -> None:
+def models(workspace: Root = None) -> None:
+    """List the installed models."""
+    table = Table(box=SIMPLE_HEAD, padding=(0, 1), pad_edge=False)
+    for column in ("Model", "Trained through", "Symbols", "File"):
+        table.add_column(column, no_wrap=column != "File", overflow="fold")
+    root = places.find(workspace)
+    for found in installed.installed(root):
+        try:
+            model = newest(str(found.path), root)
+            through, count = model.through, str(len(model.universe))
+        except ConfigError:
+            through, count = "[red]damaged[/]", ""
+        hidden = " (hidden by the one above)" if found.hidden else ""
+        table.add_row(found.name, through, count, f"{found.path}{hidden}")
+    if not table.rows:
+        return out.print("No models are installed. Add one with `strata install FILE`.")
+    out.print(table)
+
+
+@app.command()
+def install(
+    file: Annotated[Path, typer.Argument(help="A compiled model, NAME.strata.")],
+    name: Annotated[str | None, typer.Option("--as", help="Another name than its own.")] = None,
+    workspace: Root = None,
+) -> None:
+    """Install a compiled model: for everyone as root, else for yourself."""
+    path, before, through = installed.install(file, places.find(workspace), name)
+    replaced = f", replacing {before}" if before else ""
+    out.print(f"Installed {path}, trained through {through}{replaced}.", soft_wrap=True)
+    if before:
+        out.print("A running deployment looks for it once a day; `strata refit` makes it look now.")
+
+
+@app.command()
+def uninstall(name: str, workspace: Root = None) -> None:
+    """Remove an installed model. Deployments keep the versions they already ran."""
+    root = places.find(workspace)
+    path = root / "models" / f"{name}{SUFFIX}"
+    if not installed.is_name(name) or not path.is_file():
+        raise ConfigError(f"no model called {name!r} is installed in {path.parent}")
+    users = [d.name for d in Workspace(root).deployments() if d.model == name]
+    if users:
+        raise ConfigError(f"{name} is used by {', '.join(users)}; remove its deployment first")
+    path.unlink()
+    out.print(f"Removed {path}.", soft_wrap=True)
+
+
+def _compiler(command: str, args: list[str]) -> None:
+    """The compiler reads its own arguments, so that it is the same with and without the harness."""
+    try:
+        said, code = _strata().cli([command, *args])
+    except RuntimeError as problem:
+        raise ConfigError(str(problem)) from problem
+    typer.echo(said, nl=False, err=code != 0)
+    raise typer.Exit(code)
+
+
+PASS_ON = {
+    "context_settings": {"ignore_unknown_options": True, "allow_extra_args": True},
+    "add_help_option": False,
+}
+
+
+@app.command(**PASS_ON)
+def compile(ctx: typer.Context) -> None:
+    """Compile a recipe and its trained data into a .strata file."""
+    _compiler("compile", ctx.args)
+
+
+@app.command(**PASS_ON)
+def layers(ctx: typer.Context) -> None:
+    """List the layer types that a recipe can use."""
+    _compiler("layers", ctx.args)
+
+
+@app.command()
+def refit(name: str, workspace: Root = None) -> None:
     """Ask for a new model now, outside the schedule."""
-    ws = Workspace(workspace)
+    ws = _open(workspace)
     d = ws.deployment(name)
     if d.build_model().refit is None:
         raise ConfigError(f"{name} has nothing to fit")
@@ -353,17 +489,17 @@ def refit(name: str, workspace: Root = HERE) -> None:
 
 
 @app.command()
-def halt(name: str, reason: str = "halted by hand", workspace: Root = HERE) -> None:
+def halt(name: str, reason: str = "halted by hand", workspace: Root = None) -> None:
     """Stop a deployment from trading and cancel its open orders. Positions stay open."""
-    ws = Workspace(workspace)
-    ws.store().set(ws.deployment(name).key, "halted", reason)
+    ws = _open(workspace)
+    ws.store().set(ws.deployment(name, anyhow=True).key, "halted", reason)
     out.print(f"{name} is halted. A running daemon cancels its open orders within a minute.")
 
 
 @app.command()
-def resume(name: str, workspace: Root = HERE) -> None:
+def resume(name: str, workspace: Root = None) -> None:
     """Let a halted deployment trade again, measuring drawdown from here."""
-    ws = Workspace(workspace)
+    ws = _open(workspace)
     store, key = ws.store(), ws.deployment(name).key
     equity = store.equity(key)
     store.set(key, "peak", float(equity.iloc[-1]) if len(equity) else 0.0)
@@ -372,11 +508,16 @@ def resume(name: str, workspace: Root = HERE) -> None:
 
 
 @app.command()
-def ui(port: int = 8788, workspace: Root = HERE) -> None:
+def ui(
+    port: Annotated[int | None, typer.Option(help="8788 by default.")] = None,
+    workspace: Root = None,
+) -> None:
     """Open the local web page."""
     from .web import make_server
 
-    server = make_server(Workspace(workspace), port)
+    ws = _open(workspace)
+    port = port or settings.read(ws.root)["ui"].get("port", 8788)
+    server = make_server(ws, port)
     out.print(f"http://127.0.0.1:{port}  (Ctrl-C to stop)")
     try:
         server.serve_forever()
