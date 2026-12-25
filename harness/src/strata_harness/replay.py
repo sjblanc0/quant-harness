@@ -21,6 +21,7 @@ class Recording:
 
     model: bytes
     view: View
+    memory: str | None = None  # what the model remembered of earlier decisions
     weights: dict[str, float] | None = None  # None: the model was not run, or failed
 
     def pack(self) -> bytes:
@@ -31,6 +32,8 @@ class Recording:
         for pipe, fields in self.view.items():
             first = _first_used(fields, **plan[pipe])
             arrays |= {f"{pipe}.{field}": table[first:] for field, table in fields.items()}
+        if self.memory is not None:
+            arrays["memory"] = np.frombuffer(self.memory.encode(), dtype=np.uint8)
         np.savez_compressed(out, **arrays)
         return out.getvalue()
 
@@ -52,13 +55,18 @@ def _first_used(
     return int(first)
 
 
-def unpack(data: bytes) -> View:
+def unpack(data: bytes) -> tuple[View, str | None]:
+    """What the model saw, and what it remembered."""
     view: View = {}
+    memory = None
     with np.load(io.BytesIO(data), allow_pickle=False) as arrays:
         for name in arrays.files:
+            if name == "memory":
+                memory = arrays[name].tobytes().decode()
+                continue
             pipe, field = name.split(".")
             view.setdefault(pipe, {})[field] = arrays[name]
-    return view
+    return view, memory
 
 
 @dataclass
@@ -83,11 +91,13 @@ def replay(store: Store, key: str, at: str) -> Replay:
     import strata
 
     data, weights, inputs = store.recording(key, at)
-    model, view = strata.from_bytes(data), unpack(inputs)
-    values: dict[str, Any] = model.layers(view)
+    model, (view, memory) = strata.from_bytes(data), unpack(inputs)
+    values: dict[str, Any] = model.layers(view, memory)
     order = json.loads(model.describe())["plan"]["order"]
     symbols = pd.Index(model.universe, name="symbol")
     layers = pd.DataFrame(  # a layer for the market has one value for all symbols
         {name: np.broadcast_to(values[name], len(symbols)) for name in order}, index=symbols
     )
-    return Replay(at, model.through, layers, model.run(view), weights and json.loads(weights))
+    return Replay(
+        at, model.through, layers, model.run(view, memory), weights and json.loads(weights)
+    )

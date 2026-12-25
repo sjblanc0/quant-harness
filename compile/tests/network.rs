@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use strata::{build, Feed, Model, Outcome};
+use strata::{build, Feed, Memory, Model, Outcome};
 
 const NAN: f64 = f64::NAN;
 const CHANGE: &[u8] = include_bytes!("data/change.onnx");
@@ -25,7 +25,7 @@ fn run(model: &Model, x: &[[f64; 3]], y: &[[f64; 3]]) -> Outcome {
     let (x, y, rows) = (x.concat(), y.concat(), x.len());
     let fields = BTreeMap::from([("x".into(), &x[..]), ("y".into(), &y[..])]);
     let feeds = BTreeMap::from([("p".to_string(), Feed { rows, fields, session: &[] })]);
-    model.run(&feeds).unwrap()
+    model.run(&feeds, &Memory::default()).unwrap()
 }
 
 fn same(found: &[f64], wanted: &[f64]) {

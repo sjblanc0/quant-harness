@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use serde_json::Value;
-use strata::{build, build_with, Feed, Forest, Outcome, Widths};
+use strata::{build, build_with, Feed, Forest, Memory, Model, Outcome, Widths};
 
 const NAN: f64 = f64::NAN;
 
@@ -18,7 +18,7 @@ fn run(layers: &str, rows: &[[f64; 3]], session: &[i64]) -> Outcome {
     let x = rows.concat();
     let fields = BTreeMap::from([("x".to_string(), &x[..])]);
     let feeds = BTreeMap::from([("p".to_string(), Feed { rows: rows.len(), fields, session })]);
-    model.run(&feeds).unwrap()
+    model.run(&feeds, &Memory::default()).unwrap()
 }
 
 /// The newest values of one layer.
@@ -166,7 +166,7 @@ fn data_that_does_not_match_the_pipes_is_refused() {
     let attempt = |pipe: &str, field: &str, rows: usize, session: &[i64]| {
         let fields = BTreeMap::from([(field.to_string(), &x[..])]);
         let feeds = BTreeMap::from([(pipe.to_string(), Feed { rows, fields, session })]);
-        model.run(&feeds).map_err(|e| e.to_string())
+        model.run(&feeds, &Memory::default()).map_err(|e| e.to_string())
     };
     assert!(attempt("p", "x", 2, &[0, 0]).is_ok());
     for (found, message) in [
@@ -203,7 +203,7 @@ fn keep(layers: &str, rows: &[[f64; 3]], held: [f64; 3]) -> Outcome {
         ("p".to_string(), feed(rows.len(), "x", &x[..])),
         ("now".to_string(), feed(1, "weight", &held[..])),
     ]);
-    model.run(&feeds).unwrap()
+    model.run(&feeds, &Memory::default()).unwrap()
 }
 
 const BOOK: &str = "raw = { type = \"formula\", of = [\"v\", \"now.weight\"], \
@@ -365,4 +365,175 @@ fn widths_can_be_chosen_when_compiling() {
     assert_eq!(width(Some(64), &[("b", 32)]), [Some(64.into()), Some(32.into())]);
     assert!(compile(None, &[("c", 32)]).unwrap_err().to_string().contains("no layer \"c\""));
     assert!(compile(Some(16), &[]).unwrap_err().to_string().contains("use 32 or 64"));
+}
+
+/// Runs one recipe on three symbols day after day, handing the memory on as text each time.
+fn days(recipe: &str, x: &[[f64; 3]]) -> Vec<Outcome> {
+    let model = three(recipe).unwrap();
+    let mut memory = Memory::default();
+    let decide = |row: &[f64; 3]| {
+        let fields = BTreeMap::from([("x".to_string(), &row[..])]);
+        let feeds = BTreeMap::from([("p".to_string(), Feed { rows: 1, fields, session: &[] })]);
+        let out = model.run(&feeds, &memory).unwrap();
+        memory = Memory::from_text(&out.memory.to_text()).unwrap();
+        assert_eq!(memory, out.memory);
+        out
+    };
+    x.iter().map(decide).collect()
+}
+
+fn three(recipe: &str) -> Result<Model, String> {
+    let head = "name = \"t\"\ndecide = \"daily at close+5m\"\noutput.weights = \"w\"\n\
+                pipes.p = { fields = [\"x\"], per = \"symbol\", every = \"1D\", \
+                if_missing = \"blank\" }\n";
+    let symbols = ["A", "B", "C"].map(String::from).to_vec();
+    let model = build(&format!("{head}{recipe}"), &BTreeMap::new(), symbols, "2024-06-28");
+    model.map_err(|e| e.to_string())
+}
+
+/// Sells what fell a tenth below its highest price since it was bought, and does not buy it again
+/// for two decisions.
+const STOP: &str = r#"
+[layers]
+top = { type = "formula", of = ["p.x", "memory.top", "memory.held"], value = "if(memory.held > 0, max(p.x, memory.top), p.x)" }
+hit = { type = "formula", of = ["p.x", "top", "memory.held"], value = "memory.held > 0 and p.x < 0.9 * top" }
+rest = { type = "formula", of = ["hit", "memory.rest"], value = "if(hit, 2, max(memory.rest - 1, 0))" }
+hold = { type = "formula", of = "rest", value = "if(rest > 0, 0, 1)" }
+w = { type = "weights", of = "third" }
+third = { type = "formula", of = "hold", value = "hold / 3" }
+[memory]
+top = { layer = "top", per = "symbol" }
+held = { layer = "hold", per = "symbol", start = 0 }
+rest = { layer = "rest", per = "symbol", start = 0 }
+"#;
+
+#[test]
+fn a_model_remembers_what_it_saved() {
+    let prices = [
+        [10.0, 10.0, 10.0],
+        [20.0, 10.0, 9.5],
+        [17.0, 10.0, 8.9], // A fell from 20, and C from 10
+        [30.0, 10.0, 8.9],
+        [30.0, 10.0, 8.9], // both have rested
+        [28.0, 10.0, 8.9], // A counts from 30 now, not from 20
+    ];
+    let third = 1.0 / 3.0;
+    let wanted = [
+        [third, third, third],
+        [third, third, third],
+        [0.0, third, 0.0],
+        [0.0, third, 0.0],
+        [third, third, third],
+        [third, third, third],
+    ];
+    for (found, wanted) in days(STOP, &prices).iter().zip(wanted) {
+        same(&found.weights, &wanted);
+    }
+}
+
+#[test]
+fn past_decisions_are_the_bars_of_the_memory() {
+    let recipe = r#"
+        [layers]
+        total = { type = "market_sum", of = "p.x" }
+        highest = { type = "rolling_max", of = "memory.total", window = 3, min_bars = 1 }
+        before = { type = "lag", of = "memory.total", bars = 1 }
+        v = { type = "formula", of = ["highest", "before", "p.x"], value = "0 * first(highest, before, p.x)" }
+        w = { type = "weights", of = "v" }
+        [memory]
+        total = { layer = "total", per = "market", start = 100 }
+    "#;
+    let rows = [1.0, 5.0, 2.0, 3.0, 1.0].map(|v| [v, 0.0, 0.0]);
+    let found = days(recipe, &rows);
+    let of = |name: &str| found.iter().map(|o| o.layers[name][0]).collect::<Vec<_>>();
+    same(&of("highest"), &[100.0, 100.0, 100.0, 5.0, 5.0]);
+    same(&of("before"), &[NAN, 100.0, 1.0, 5.0, 2.0]);
+    let text = found[4].memory.to_text();
+    assert_eq!(text, r#"{"symbols":["A","B","C"],"values":{"total":[[2.0],[3.0],[1.0]]}}"#);
+}
+
+#[test]
+fn memory_follows_symbols_to_another_version_and_forgets_what_does_not_fit() {
+    let recipe = |per: &str, layer: &str| {
+        format!(
+            "name = \"t\"\ndecide = \"daily at close+5m\"\noutput.weights = \"w\"\n\
+             pipes.p = {{ fields = [\"x\"], per = \"symbol\", every = \"1D\" }}\n\
+             memory.m = {{ layer = \"{layer}\", per = \"{per}\", start = -1 }}\n[layers]\n\
+             all = {{ type = \"market_sum\", of = \"p.x\" }}\n\
+             v = {{ type = \"formula\", of = [\"p.x\", \"all\", \"memory.m\"], \
+             value = \"0 * (p.x + all) + memory.m\" }}\n\
+             one = {{ type = \"formula\", of = \"p.x\", value = \"p.x\" }}\n\
+             w = {{ type = \"weights\", of = \"keep\" }}\n\
+             keep = {{ type = \"formula\", of = [\"v\", \"one\"], value = \"v + 0 * one\" }}\n"
+        )
+    };
+    let run = |recipe: &str, symbols: &[&str], x: &[f64], memory: &Memory| {
+        let symbols = symbols.iter().map(|s| s.to_string()).collect();
+        let model = build(recipe, &BTreeMap::new(), symbols, "2024-06-28").unwrap();
+        let fields = BTreeMap::from([("x".to_string(), x)]);
+        let feeds = BTreeMap::from([("p".to_string(), Feed { rows: 1, fields, session: &[] })]);
+        model.run(&feeds, memory).unwrap()
+    };
+    let own = recipe("symbol", "one");
+    let first = run(&own, &["A", "B"], &[7.0, 8.0], &Memory::default());
+    same(&first.layers["v"], &[-1.0, -1.0]);
+    let moved = run(&own, &["C", "B", "A"], &[1.0, 2.0, 3.0], &first.memory);
+    same(&moved.layers["v"], &[-1.0, 8.0, 7.0]);
+    let other = run(&recipe("market", "all"), &["A", "B"], &[1.0, 2.0], &first.memory);
+    same(&other.layers["v"], &[-1.0, -1.0]);
+    assert!(Memory::from_text("{}").is_err());
+}
+
+#[test]
+fn mistakes_with_memory_are_explained() {
+    for (old, new, message) in [
+        ("layer = \"rest\"", "layer = \"rests\"", "there is no layer \"rests\""),
+        (
+            "rest = { layer = \"rest\", per = \"symbol\"",
+            "rest = { layer = \"rest\", per = \"market\"",
+            "gives one per symbol",
+        ),
+        ("\"memory.rest\"", "\"memory.rst\"", "nothing is saved as \"memory.rst\""),
+        ("[memory]", "[memory]\nmore = { layer = \"top\", per = \"symbol\" }", "no layer uses it"),
+        (
+            "type = \"weights\", of = \"third\"",
+            "type = \"long_short\", fraction = 0.4, of = \"third\"",
+            "or the memory reaches it",
+        ),
+        ("[layers]", "[layers]\nmemory = { type = \"log\", of = \"p.x\" }", "the name is taken"),
+        (
+            r#"{ type = "formula", of = "hold", value = "hold / 3" }"#,
+            r#"{ type = "lag", of = "memory.held", bars = 1, within = "session" }"#,
+            "has no sessions",
+        ),
+    ] {
+        assert!(STOP.contains(old), "{old}");
+        let found = three(&STOP.replacen(old, new, 1)).unwrap_err();
+        assert!(found.contains(message), "{new}: {found}");
+    }
+}
+
+#[test]
+fn pipes_that_the_harness_fills_have_fixed_fields() {
+    let with = |pipe: &str| {
+        three(
+            &format!(
+                "pipes.own = {{ {pipe} }}\n[layers]\nv = {{ type = \"formula\", \
+             of = [\"p.x\", \"own.F\"], value = \"p.x + own.F\" }}\n\
+             w = {{ type = \"weights\", of = \"v\" }}\n"
+            )
+            .replace('F', if pipe.contains("equity") { "equity" } else { "sessions" }),
+        )
+    };
+    let form = "every = \"irregular\", per = \"market\"";
+    assert!(with(&format!("fields = [\"sessions\"], from = \"clock\", {form}")).is_ok());
+    assert!(with(&format!("fields = [\"equity\"], from = \"portfolio\", {form}")).is_ok());
+    for (pipe, message) in [
+        ("fields = [\"sessions\"], from = \"portfolio\", every = \"irregular\", per = \"market\"", "has no field \"sessions\""),
+        ("fields = [\"sessions\"], from = \"clock\", every = \"irregular\", per = \"symbol\"", "sessions, minutes"),
+        ("fields = [\"sessions\"], from = \"clock\", every = \"1D\", per = \"market\"", "goes with every"),
+    ] {
+        let found = with(pipe).unwrap_err();
+        assert!(found.contains(message), "{found}");
+    }
 }

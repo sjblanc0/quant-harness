@@ -182,6 +182,11 @@ pub fn summary(model: &Model) -> String {
         line(format!("          feeds {}", plan.pipes[name].feeds.join(", ")));
     }
     line(format!("layers  {} -> weights", plan.order.join(" -> ")));
+    for (name, saved) in &recipe.memory {
+        let per = if saved.per == Per::Symbol { "per symbol" } else { "for the market" };
+        let count = plan.memory[name];
+        line(format!("memory  {name}: {} {per}, of the last {count} decisions", saved.layer));
+    }
     for (name, data) in model.data() {
         line(format!("data    {name}: {}", data.about()));
     }

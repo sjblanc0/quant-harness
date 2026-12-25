@@ -24,7 +24,7 @@ use crate::network::{Runner, Shape};
 use crate::recipe::{Per, Recipe};
 use crate::{units, Problems, Result};
 
-pub const FORMAT: u32 = 2;
+pub const FORMAT: u32 = 3;
 const MAGIC: [u8; 8] = *b"\x89STRATA\n";
 const HEADER: usize = 56;
 /// The most a file may unpack to, so that a small one cannot fill the memory.
@@ -229,7 +229,8 @@ fn unpack(bytes: &[u8]) -> Result<Vec<u8>> {
     let (header, packed) = bytes.split_at_checked(HEADER).ok_or(fail("the file is cut off"))?;
     let version = u32::from_le_bytes(header[8..12].try_into().expect("4 bytes"));
     if version != FORMAT {
-        return Err(format!("the file has format {version}; this program reads {FORMAT}").into());
+        let compile = "compile the model again";
+        return Err(format!("the file has format {version}, not {FORMAT}: {compile}").into());
     }
     if Sha256::digest(packed)[..] != header[24..] || header[12..16] != [0; 4] {
         return Err(fail("the file is damaged or cut off"));

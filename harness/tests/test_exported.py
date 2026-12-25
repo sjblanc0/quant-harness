@@ -417,3 +417,107 @@ def test_a_daily_model_knows_what_it_holds(tmp_path):
     assert parts == wanted
     again = replay(store, d.key, store.recordings(d.key)[0])
     assert again.same and again.recorded
+
+
+REMEMBERS = """
+name = "m"
+decide = "daily at close+5m"
+[pipes.bars]
+fields = ["close"]
+per = "symbol"
+every = "1D"
+[pipes.now]
+fields = ["sessions", "minutes", "weekday", "day", "month", "year"]
+per = "market"
+every = "irregular"
+from = "clock"
+[pipes.account]
+fields = ["equity", "cash"]
+per = "market"
+every = "irregular"
+from = "portfolio"
+[memory]
+count = { layer = "count", per = "market", start = 0 }
+peak = { layer = "peak", per = "market" }
+last = { layer = "last", per = "symbol" }
+[layers]
+count = { type = "formula", of = "memory.count", value = "memory.count + 1" }
+r = { type = "return", of = "bars.close", bars = 3 }
+new = { type = "long_short", of = "r", fraction = 0.25 }
+last = { type = "formula", of = ["due", "new", "memory.last"], value = "if(due, new, memory.last)" }
+sized = { type = "formula", of = ["last", "seen"], value = "last + seen" }
+book = { type = "weights", of = "sized" }
+[layers.peak]
+type = "formula"
+of = ["account.equity", "memory.peak"]
+value = "max(account.equity, first(memory.peak, 0))"
+[layers.date]
+type = "formula"
+of = ["now.year", "now.month", "now.day"]
+value = "now.year * 10000 + now.month * 100 + now.day"
+[layers.due]
+type = "formula"
+of = ["now.sessions", "count"]
+value = "count == 1 or now.sessions % 3 == 0"
+[layers.seen]
+type = "formula"
+of = ["date", "now.minutes", "now.weekday", "account.cash", "peak"]
+value = "0 * (date + now.minutes + now.weekday + account.cash + peak)"
+[output]
+weights = "book"
+"""
+
+
+def test_a_model_remembers_across_restarts_and_new_versions(tmp_path):
+    folder = tmp_path / "models" / "m"
+    folder.mkdir(parents=True)
+
+    def save(through):
+        strata.build(REMEMBERS, universe=SYMBOLS, through=through).save(
+            folder / f"{through}.strata"
+        )
+
+    save("2024-05-31")
+    path = tmp_path / "m.toml"
+    path.write_text('model = "models/m"\n[data]\nuse = "synthetic"\nfreq = "1D"\n')
+    d, whole, store = Deployment.read(path), Store(), Store()
+    straight = d.build_engine(whole, pd.Timestamp("2024-06-03 13:00Z"))
+    days = CAL.between(pd.Timestamp("2024-06-03 13:00Z"), pd.Timestamp("2024-06-20 21:00Z"))
+    books, seen = [], []
+    for i, closed in enumerate(days["close"], 1):
+        if i == 6:
+            save("2024-06-07")  # it takes over the memory
+        clock = Clock(closed + pd.Timedelta("6min"))
+        straight.run_due(clock)
+        start(d, store, closed).run_due(clock)  # as if the computer had restarted
+        engine = start(d, store, closed)
+        assert last(engine)[1] == "done", last(engine)
+        now = replay(store, d.key, store.recordings(d.key)[0])
+        assert now.same and now.recorded
+        values = now.layers.iloc[0]
+        local = closed.tz_convert(CAL.tz)
+        assert values["count"] == i
+        assert values["date"] == int(f"{local:%Y%m%d}")
+        books.append(tuple(now.layers["last"]))
+        seen.append(values["due"])
+        other = replay(whole, d.key, whole.recordings(d.key)[0])
+        pd.testing.assert_frame_equal(now.layers, other.layers)
+    assert now.through == "2024-06-07"
+    changed = [a != b for a, b in zip(books, books[1:], strict=False)]
+    numbers = [CAL.number(s) for s in days.index]
+    assert seen == [i == 0 or n % 3 == 0 for i, n in enumerate(numbers)]
+    assert any(changed) and all(due for due, new in zip(seen[1:], changed, strict=True) if new)
+
+
+def test_a_decision_that_is_not_carried_out_is_not_remembered(tmp_path):
+    folder = tmp_path / "models" / "m"
+    folder.mkdir(parents=True)
+    model = strata.build(REMEMBERS, universe=SYMBOLS, through="2024-05-31")
+    model.save(folder / "2024-05-31.strata")
+    path = tmp_path / "m.toml"
+    limits = "[limits]\nmax_gross = 0.5\n"
+    path.write_text(f'model = "models/m"\n{limits}[data]\nuse = "synthetic"\nfreq = "1D"\n')
+    engine = start(Deployment.read(path))
+    engine.run_due(Clock("2024-06-03 20:06Z"))
+    assert last(engine)[1] == "rejected"
+    assert engine.store.get(engine.key, "model") is None

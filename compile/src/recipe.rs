@@ -15,6 +15,9 @@ pub struct Recipe {
     pub flat_from: Option<String>,
     pub pipes: BTreeMap<String, Pipe>,
     pub layers: BTreeMap<String, Layer>,
+    /// What the next decision will know of this one, by name.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub memory: BTreeMap<String, Saved>,
     pub output: Output,
 }
 
@@ -59,8 +62,10 @@ pub enum Source {
     /// A feed that the deployment connects.
     #[default]
     Feed,
-    /// Whoever runs the model fills it with the weights held now.
+    /// Whoever runs the model fills it with what is held now.
     Portfolio,
+    /// Whoever runs the model fills it with the date and time of the decision.
+    Clock,
 }
 
 impl Source {
@@ -96,6 +101,17 @@ pub struct Layer {
     pub data: Option<Names>,
     #[serde(flatten)]
     pub settings: BTreeMap<String, Value>,
+}
+
+/// A layer whose newest values are kept for later decisions.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Saved {
+    pub layer: String,
+    pub per: Per,
+    /// What the first decision finds, and a symbol that is new. Missing if it is left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start: Option<f64>,
 }
 
 /// "a" or ["a", "b"].

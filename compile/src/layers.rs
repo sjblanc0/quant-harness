@@ -285,6 +285,15 @@ pub const KINDS: &[Kind] = &[
         ..ACROSS
     },
     Kind {
+        name: "weights",
+        about: "the values as weights, 0 where one is missing",
+        gives: Gives::Weights,
+        blanks: Blanks::Absorb,
+        newest_only: true,
+        takes_weights: true,
+        ..ACROSS
+    },
+    Kind {
         name: "rebalance",
         about: "the first weights, or the second (those held) while no change is as large as `least`",
         takes: Takes::Two,
