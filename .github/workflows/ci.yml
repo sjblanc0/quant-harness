@@ -22,9 +22,11 @@ jobs:
             ~/.cargo/registry
             compile/target
           key: rust-${{ github.job }}-${{ matrix.python }}-${{ hashFiles('compile/Cargo.lock') }}
+          restore-keys: rust-${{ github.job }}-${{ matrix.python }}-
       - run: cargo fmt --all --check
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - run: cargo test --locked
+      - run: rustup target add wasm32-unknown-unknown  # for the example of a custom layer
       - uses: astral-sh/setup-uv@v5
       - name: Python package, with the libraries that models are trained with
         working-directory: compile/python
@@ -48,6 +50,7 @@ jobs:
             ~/.cargo/registry
             compile/target
           key: rust-${{ github.job }}-${{ matrix.python }}-${{ hashFiles('compile/Cargo.lock') }}
+          restore-keys: rust-${{ github.job }}-${{ matrix.python }}-
       - uses: astral-sh/setup-uv@v5
       - run: uv sync --python ${{ matrix.python }}
       - run: uv run ruff check --config pyproject.toml . ../examples ../docs

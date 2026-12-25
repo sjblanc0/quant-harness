@@ -8,6 +8,7 @@ mod blocks;
 mod bytes;
 mod cli;
 mod construct;
+mod custom;
 mod data;
 mod file;
 mod formula;
@@ -32,6 +33,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 pub use cli::{cli, summary, Said};
+pub use custom::Custom;
 pub use data::{Data, Linear};
 pub use file::{Model, FORMAT};
 pub use graph::{PipePlan, Plan};
@@ -70,7 +72,7 @@ pub fn layer_types() -> impl Iterator<Item = (&'static str, &'static str)> {
 }
 
 /// Compile a recipe, written in TOML or as JSON. `data` holds what its layers were trained to, by
-/// name: LightGBM model text, a linear model or states as JSON, or an ONNX network.
+/// name: LightGBM model text, a linear model or states as JSON, an ONNX network, or WebAssembly.
 pub fn build(
     recipe: &str,
     data: &BTreeMap<String, Vec<u8>>,

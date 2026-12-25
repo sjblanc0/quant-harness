@@ -379,6 +379,17 @@ pub const KINDS: &[Kind] = &[
         ..VALUE
     },
     Kind {
+        name: "custom",
+        about: "result of your own code, averaged if there are several",
+        takes: Takes::Any,
+        settings: &[HISTORY],
+        blanks: Blanks::Absorb,
+        newest_only: true,
+        takes_weights: true,
+        trained: true,
+        ..VALUE
+    },
+    Kind {
         name: "states",
         about: "chance that the market is in one `state` of a trained hidden Markov model",
         takes: Takes::Any,
