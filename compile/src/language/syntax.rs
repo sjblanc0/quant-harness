@@ -664,8 +664,10 @@ impl Reader {
             } else {
                 None
             };
-            if name.is_some() && found.iter().any(|a| a.name == name) {
-                return Err(Fault::new(place, format!("{} is given twice", name.unwrap())));
+            if let Some(name) = &name {
+                if found.iter().any(|a| a.name.as_ref() == Some(name)) {
+                    return Err(Fault::new(place, format!("{name} is given twice")));
+                }
             }
             if name.is_none() && found.last().is_some_and(|a| a.name.is_some()) {
                 return Err(Fault::new(place, "values without a name go before those with one"));
