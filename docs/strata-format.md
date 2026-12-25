@@ -502,6 +502,54 @@ sized  = { type = "formula", of = ["book", "scale"], value = "book * scale" }
 target = { type = "weights", of = "sized" }
 ```
 
+## Blocks
+
+A block is a set of layers that a recipe can use several times with different settings:
+
+```toml
+[blocks.trend]
+needs = ["returns"]
+defaults = { fast = 20, slow = 120 }
+output = "score"
+
+[blocks.trend.layers]
+quick = { type = "rolling_mean", of = "$returns", window = "$fast" }
+long  = { type = "rolling_mean", of = "$returns", window = "$slow" }
+score = { type = "formula", of = ["quick", "long"], value = "quick - long" }
+
+[layers]
+returns = { type = "return", of = "bars.close", bars = 1 }
+near    = { block = "trend", returns = "returns" }
+far     = { block = "trend", returns = "returns", fast = 60, slow = 250 }
+both    = { type = "formula", of = ["near", "far", "far.long"], value = "near + far - far.long" }
+```
+
+| Key | Description |
+|---|---|
+| `needs` | Settings that every use must give |
+| `defaults` | Optional settings and their default values |
+| `layers` | The layers. They can use pipes and groups of the recipe, and other blocks |
+| `memory` | Values the block remembers. Each use has its own. See [Memory](#memory) |
+| `output` | The layer that is available under the name of the use |
+
+- `$name` stands for a setting. Settings can be numbers, names of inputs, lists or parts of a formula.
+- A use has one entry in `[layers]`, with `block` instead of `type`. Its name gives the output, and `NAME.LAYER`
+  any other layer of the block. The name cannot contain `-`.
+- Names inside a block refer to its own layers first. Names given as settings always refer to the layers outside.
+
+The compiler replaces each use with its layers. A compiled file contains only these layers, and they appear
+under their full names, such as `far.long`, in the dashboard and in `strata.expand(recipe)`.
+
+To share blocks between models, keep them in a separate file and merge them in Python:
+
+```python
+recipe = tomllib.loads(Path("model.toml").read_text())
+recipe["blocks"] = tomllib.loads(Path("blocks.toml").read_text())
+model = strata.build(recipe, universe=symbols, through="2024-06-28")
+```
+
+Blocks that a recipe does not use are ignored.
+
 ## Memory
 
 By default, a decision depends only on the current inputs. `[memory]` saves the latest value of a layer, and

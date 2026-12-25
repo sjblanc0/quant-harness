@@ -117,7 +117,7 @@ pub struct Layer {
 
 /// Its symbols, or every symbol that is in none of the other groups it names.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(untagged)]
+#[serde(untagged, expecting = "a group is a list of symbols, or except = ...")]
 pub enum Group {
     Symbols(Vec<String>),
     Except(Except),
@@ -142,7 +142,7 @@ pub struct Saved {
 
 /// "a" or ["a", "b"].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(untagged)]
+#[serde(untagged, expecting = "write one name, or a list of names")]
 pub enum Names {
     One(String),
     Many(Vec<String>),
@@ -150,7 +150,7 @@ pub enum Names {
 
 /// Inputs in order, or each by the name of what it is for.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(untagged)]
+#[serde(untagged, expecting = "of takes an input, a list of them, or inputs by name")]
 pub enum Inputs {
     Names(Names),
     Named(BTreeMap<String, Given>),
@@ -158,7 +158,7 @@ pub enum Inputs {
 
 /// An input, or a number that is the same for all symbols.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(untagged)]
+#[serde(untagged, expecting = "an input is the name of one, or a number")]
 pub enum Given {
     Input(String),
     Number(f64),

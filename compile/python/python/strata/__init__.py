@@ -7,14 +7,14 @@
 from __future__ import annotations
 
 import json
-import tomllib
 from collections.abc import Mapping, Sequence
 from typing import Any
 
 from ._strata import Model, cli, from_bytes, load
 from ._strata import build as _build
+from ._strata import expand as _expand
 
-__all__ = ["Model", "build", "cli", "from_bytes", "linear", "load", "states"]
+__all__ = ["Model", "build", "cli", "expand", "from_bytes", "linear", "load", "states"]
 
 
 def build(
@@ -41,10 +41,15 @@ def build(
         if hasattr(given, "forward") and hasattr(given, "state_dict"):
             from ._torch import export
 
-            given = export(name, given, _read(recipe), len(universe))
+            given = export(name, given, expand(recipe), len(universe))
         trained[name] = _to_bytes(name, given)
     every, some = (None, dict(width)) if isinstance(width, Mapping) else (width, {})
     return _build(text, list(universe), str(through), trained, every, some)
+
+
+def expand(recipe: str | Mapping) -> dict[str, Any]:
+    """The recipe as a dictionary, with the layers of its blocks in their place."""
+    return json.loads(_expand(recipe if isinstance(recipe, str) else json.dumps(recipe)))
 
 
 def linear(
@@ -99,15 +104,6 @@ def states(
 
 def _numbers(values: Sequence[float]) -> list[float]:
     return [float(v) for v in values]
-
-
-def _read(recipe: str | Mapping) -> Mapping:
-    if not isinstance(recipe, str):
-        return recipe
-    try:
-        return json.loads(recipe) if recipe.lstrip().startswith("{") else tomllib.loads(recipe)
-    except ValueError as problem:
-        raise ValueError(f"recipe: {problem}") from problem
 
 
 def _to_bytes(name: str, given: Any) -> bytes:
