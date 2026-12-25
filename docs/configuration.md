@@ -27,17 +27,19 @@ written by the daemon.
 | Name | Contents |
 |---|---|
 | `strata.db` | Decisions, orders, equity, model versions and the saved values of models |
+| `collected/` | [Data collected from feeds](collected-data.md) |
 | `daemon.log` | Log of a daemon started with `strata up -d` |
 | `daemon.lock` | Prevents two daemons from running for the same location |
 
 The data directory shows what is traded and held. It is readable only by its owner. In the user
 location, this applies to all of `~/.strata`.
 
-To store the user location elsewhere, such as on a larger disk, set `STRATA_HOME` to an absolute path.
+To store the user location elsewhere, set `STRATA_HOME` to an absolute path. To move only the collected
+data, such as to a larger disk, set `path` in [`[storage]`](#storage).
 
 ## `config.toml`
 
-`config.toml` configures the dashboard and sets defaults for all deployments in its location. The
+`config.toml` configures the dashboard and data storage, and sets defaults for all deployments in its location. The
 file and all of its settings are optional. `strata new` and `strata init` create one with every
 setting commented out.
 
@@ -48,6 +50,9 @@ port = 8788
 theme = "auto"
 timezone = "local"
 refresh = 5
+
+[storage]
+limit = "10GB"
 
 [defaults]
 calendar = "XNYS"
@@ -108,6 +113,17 @@ Values for deployments that do not set their own.
 
 Other deployment settings cannot be set here. In particular, `mode` must be set in each deployment, so
 that live trading is always enabled individually.
+
+### `[storage]`
+
+Controls [collected data](collected-data.md).
+
+| Key | Default | Description |
+|---|---|---|
+| `collect` | `true` | Whether the daemon collects the data of the feeds |
+| `limit` | `"10GB"` | Maximum space for collected data, in `KB`, `MB`, `GB` or `TB` |
+| `every` | `"session"` | `"session"` to collect after each close, or an interval of at least `"5m"` |
+| `path` | [data directory](#data-directory) | Directory that contains `collected/`. A relative path starts at the directory of `config.toml` |
 
 ### Precedence
 

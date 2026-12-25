@@ -10,6 +10,7 @@
 | [Compiling models](compiling-models.md) | Export a trained model to a `.strata` file |
 | [Deploying Strata models](deploying-models.md) | Run a `.strata` file |
 | [Refitting](refitting.md) | Retrain on a schedule, manage versions and roll back |
+| [Collected data](collected-data.md) | Data that the daemon saves for training |
 | [Operations](operations.md) | Paper and live trading, monitoring and troubleshooting |
 | [Custom feeds](custom-feeds.md) | Supply your own data to a Strata model |
 | [Extending](extending.md) | Add data sources, brokers, tables and trainers |

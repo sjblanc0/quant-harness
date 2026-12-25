@@ -86,6 +86,13 @@ SETTINGS = """# Settings for everything here. Remove a "#" to set one, then rest
 # max_gross = 1.0
 # max_drawdown = 0.25
 
+# Data that the daemon collects from the feeds of .strata models, for training and backtests.
+[storage]
+# collect = true
+# limit = "10GB"            # the oldest data goes when there is more
+# every = "session"         # or "15m", for feeds that only know the present
+# path = "/mnt/disk/strata" # another place for it
+
 # The dashboard, which the daemon serves on this computer only.
 [ui]
 # enabled = true

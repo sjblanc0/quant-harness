@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib
+import json
 import logging
 import re
 import sys
@@ -16,6 +17,7 @@ from typing import Any
 import pandas as pd
 
 from . import installed, places, settings
+from .archive import Archive, read_size
 from .broker import Broker, Costs, SimBroker
 from .data import Market, Parquet, Synthetic
 from .engine import Engine, Limits
@@ -40,6 +42,17 @@ def load_object(path: str) -> Any:
         return getattr(importlib.import_module(module), name)
     except (ImportError, AttributeError) as problem:
         raise ConfigError(f"cannot load {path!r}: {problem}") from problem
+
+
+@dataclass(frozen=True)
+class FeedInUse:
+    """A feed that a deployment connects to a pipe."""
+
+    about: dict  # what tells it apart from other feeds
+    feed: Any
+    pipe: dict
+    plan: dict
+    symbols: list[str]
 
 
 @dataclass
@@ -152,7 +165,33 @@ class Deployment:
 
         A pipe without a feed uses [data] if that fits. ``made`` keeps feeds, to share them.
         """
-        known, made = model["recipe"]["pipes"], {} if made is None else made
+        connections = self._connections(model, {} if made is None else made)
+        try:
+            return Pipes(model, {n: c for n, (c, _) in connections.items()}, self.cal)
+        except FeedError as problem:
+            raise ConfigError(f"{self.name}: {problem}") from problem
+
+    def sources(self) -> list[FeedInUse]:
+        """The feeds of the newest model, with their settings. Python models have none."""
+        if _is_class(self.model):
+            return []
+        about = json.loads(_sound(_model_path(self.model, self.root)).describe())
+        plans, found = about["plan"]["pipes"], []
+        for name, (connection, options) in self._connections(about, {}).items():
+            pipe, feed = about["recipe"]["pipes"].get(name), connection.feed
+            if pipe is None or misfits(pipe, connection):
+                raise ConfigError(f"[feeds.{name}] does not fit the model")
+            use, options = options.pop("use"), self._paths(options)
+            which = {
+                "use": use, "options": options, "freq": feed.freq, "calendar": self.calendar,
+                "per": getattr(feed, "per", "symbol"),
+            }  # fmt: skip
+            found.append(FeedInUse(which, feed, pipe, plans[name], about["universe"]))
+        return found
+
+    def _connections(self, model: dict, made: dict) -> dict[str, tuple[Connection, dict]]:
+        """By pipe: its feed, and the settings that made it."""
+        known = model["recipe"]["pipes"]
 
         def connect(options: dict, table: str) -> Any:
             key = table, options.get("freq")
@@ -168,7 +207,7 @@ class Deployment:
                     options["freq"] = pipe["every"]
                 connection = Connection(connect(options, "data"))
                 if not misfits(pipe, connection):
-                    connections[name] = connection
+                    connections[name] = connection, options
         for name, options in self.feeds.items():
             options = dict(options)
             names = options.pop("fields", {})
@@ -176,11 +215,8 @@ class Deployment:
                 raise ConfigError(f"[feeds.{name}] fields: use {{ pipe_field = 'feed_field' }}")
             if options.get("use") in BUILT_IN and name in known:
                 options.setdefault("freq", known[name]["every"])
-            connections[name] = Connection(connect(options, f"feeds.{name}"), names)
-        try:
-            return Pipes(model, connections, self.cal)
-        except FeedError as problem:
-            raise ConfigError(f"{self.name}: {problem}") from problem
+            connections[name] = Connection(connect(options, f"feeds.{name}"), names), options
+        return connections
 
     def _connect(self, options: dict, table: str) -> Any:
         """The source of bars or the feed that ``use`` names."""
@@ -330,6 +366,16 @@ class Workspace:
 
     def store(self) -> Store:
         return Store(self.make_data() / "strata.db")
+
+    def storage(self) -> dict:
+        """The settings of [storage]."""
+        return settings.read(self.root)["storage"]
+
+    def archive(self) -> Archive:
+        """The data that was collected from feeds."""
+        options = self.storage()
+        folder = Path(options["path"]) if options["path"] else self.make_data()
+        return Archive(places.private(folder / "collected"), read_size(options["limit"]))
 
     def deployments(self) -> list[Deployment]:
         defaults = settings.read(self.root)["defaults"]

@@ -13,6 +13,7 @@ from contextlib import contextmanager
 import pandas as pd
 
 from . import settings
+from .collector import Collector
 from .config import ConfigError, Deployment, Workspace
 from .engine import Engine
 from .store import Store
@@ -104,6 +105,8 @@ def tick(ws: Workspace, deployments: list[Deployment], allow_live: bool = False)
         for engine in start_engines(deployments, ws.store()).values():
             engine.run_due(utcnow)
             engine.wait()
+        if ws.storage()["collect"]:
+            Collector(ws, deployments).run_due(utcnow())
 
 
 def run(ws: Workspace, deployments: list[Deployment], allow_live: bool = False) -> None:
@@ -118,6 +121,11 @@ def run(ws: Workspace, deployments: list[Deployment], allow_live: bool = False) 
             threading.Thread(target=_attend, args=(ws, engine, done), name=name)
             for name, engine in engines.items()
         ]
+        if ws.storage()["collect"]:
+            collector = Collector(ws, deployments)
+            threads.append(
+                threading.Thread(target=_collect, args=(collector, done), name="collector")
+            )
         with _dashboard(ws):
             for thread in threads:
                 thread.start()
@@ -155,6 +163,16 @@ def dashboard(ws: Workspace) -> dict | None:
     pid = running_pid(ws)
     said = ws.store().get("daemon", "dashboard") if pid else None
     return said if said and said["pid"] == pid else None  # not that of an earlier daemon
+
+
+def _collect(collector: Collector, done: threading.Event) -> None:
+    """Look every minute if there is data to collect. Trouble with it never stops trading."""
+    while not done.is_set():
+        try:
+            collector.run_due(utcnow())
+        except Exception:
+            log.exception("collecting data failed: will retry")
+        done.wait(HEARTBEAT)
 
 
 def _attend(ws: Workspace, engine: Engine, done: threading.Event) -> None:

@@ -56,6 +56,15 @@ class Calendar:
         i = self._hours["open"].searchsorted(time, side="right") - 1
         return self._hours["close"].iat[max(i, 0)]
 
+    def index_of(self, time: pd.Timestamp) -> int:
+        """The number of the session in progress, or of the latest one."""
+        return int(self._hours["open"].searchsorted(time, side="right")) - 1
+
+    def closes_before(self, time: pd.Timestamp) -> pd.Timestamp:
+        """The latest close up to this time."""
+        i = self._hours["close"].searchsorted(time, side="right") - 1
+        return self._hours["close"].iat[max(i, 0)]
+
     def number(self, session: pd.Timestamp) -> int:
         return int(self._hours.index.get_loc(session))
 
