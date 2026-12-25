@@ -9,7 +9,7 @@ Strata support must be installed. See [Installation](installation.md).
 ## Install the model
 
 ```sh
-strata install day-1.strata
+strata install day-1.sco
 ```
 
 Run with `sudo` to install it for all users. `strata show day-1` describes the model and lists the
@@ -97,7 +97,7 @@ section.
 Install the new version under the same name:
 
 ```sh
-strata install day-1.strata
+strata install day-1.sco
 ```
 
 A running deployment checks for new versions once a day, 45 minutes before the open by default. To
@@ -116,8 +116,8 @@ its training data:
 
 ```
 models/day-1/
-├── 2024-05-31.strata
-└── 2024-06-28.strata
+├── 2024-05-31.sco
+└── 2024-06-28.sco
 ```
 
 Set `model` to the directory:

@@ -1,6 +1,6 @@
 # Compiling models
 
-This guide exports a trained model to a `.strata` file. The file contains the model's inputs,
+This guide exports a trained model to a `.sco` file. The file contains the model's inputs,
 features, trained parameters, symbols and schedule. The harness runs it without the original project.
 
 ## Install the compiler
@@ -107,11 +107,11 @@ historical decisions.
 ## Save and install
 
 ```python
-model.save("day-1.strata")
+model.save("day-1.sco")
 ```
 
 ```sh
-strata install day-1.strata
+strata install day-1.sco
 ```
 
 See [Deploying Strata models](deploying-models.md) for the next steps. To update the model, repeat the

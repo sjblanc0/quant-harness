@@ -135,7 +135,7 @@ See [Refitting](refitting.md) for trainers, long-running fits and rollback.
 | Function from prices to weights | Call it from `decide` with `ctx.history(...)` |
 | Trained file on disk | Load it in the constructor and omit `refit` |
 | Code in another package | Install it with `uv tool install --with`, or import it from the workspace |
-| Model trained in another project | [Compile it](compiling-models.md) to a `.strata` file |
+| Model trained in another project | [Compile it](compiling-models.md) to a `.sco` file |
 | Additional inputs | Add a `[tables.NAME]` section and read it with `ctx.table("NAME")` |
 | State between decisions | Store it in `ctx.state` |
 | Combination of models | Call each model from one `decide` method and blend the weights |

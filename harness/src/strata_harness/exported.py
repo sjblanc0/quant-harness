@@ -1,6 +1,6 @@
-"""Running models that another project exported as ``.strata`` files.
+"""Running models that another project exported as ``.sco`` files.
 
-A deployment names a folder of versions, ``<last training day>.strata``. ``Versions`` picks one up
+A deployment names a folder of versions, ``<last training day>.sco``. ``Versions`` picks one up
 like any other refit, and ``Exported`` runs it on what the feeds deliver.
 """
 
@@ -22,7 +22,8 @@ from .model import Context, Model
 from .replay import Recording
 from .schedule import Calendar, Schedule, daily, intraday
 
-SUFFIX = ".strata"
+SUFFIX = ".sco"
+SCRIPT = ".strata"  # what is compiled. Early versions gave this ending to compiled files too
 
 
 def _strata():
@@ -30,7 +31,7 @@ def _strata():
         import strata
     except ImportError as missing:
         raise RuntimeError(
-            "running a .strata model needs the strata package: install strata-harness[strata]"
+            "running a .sco model needs the strata package: install strata-harness[strata]"
         ) from missing
     return strata
 
@@ -52,6 +53,8 @@ class Versions:
 
     def newest(self, usable: Callable[[str], bool] = lambda day: True) -> tuple[bytes, Any]:
         """The newest usable version, as the file's bytes and as a model."""
+        if self.path.suffix == SCRIPT and self.path.is_file():
+            raise ValueError(_not_compiled(self.path))
         if self.path.suffix == SUFFIX:
             data, model = _read(self.path)
             if not usable(model.through):
@@ -59,6 +62,8 @@ class Versions:
             return data, model
         found = [p for p in self._files() if usable(p.stem)]
         if not found:
+            for path in self.path.glob(f"*{SCRIPT}"):
+                raise ValueError(_not_compiled(path))
             raise FileNotFoundError(f"no {SUFFIX} model in {self.path} was ready by now")
         return _read_version(found[0])
 
@@ -73,6 +78,15 @@ class Versions:
 
     def _files(self) -> list[Path]:
         return sorted(self.path.glob(f"*{SUFFIX}"), reverse=True)
+
+
+def _not_compiled(path: Path) -> str:
+    """What to do with a file that ends in .strata where a compiled model belongs."""
+    with path.open("rb") as file:
+        compiled = file.read(7) == b"\x89STRATA"
+    if compiled:
+        return f"{path} is a compiled model: rename it to {path.with_suffix(SUFFIX).name}"
+    return f"{path} is a script: run `strata compile` on it, and use the {SUFFIX} file"
 
 
 def _read_version(path: Path) -> tuple[bytes, Any]:

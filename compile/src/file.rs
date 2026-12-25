@@ -1,4 +1,4 @@
-//! The `.strata` file.
+//! The `.sco` file.
 //!
 //! ```text
 //! 0   8   magic
@@ -224,7 +224,12 @@ fn prepare(
 fn unpack(bytes: &[u8]) -> Result<Vec<u8>> {
     let fail = |text: &str| Problems::from(text.to_string());
     if !bytes.starts_with(&MAGIC) {
-        return Err(fail("this is not a Strata file"));
+        return Err(fail(match std::str::from_utf8(bytes) {
+            Ok(text) if !text.trim().is_empty() => {
+                "this is text, not a compiled model: run `strata compile` on it first"
+            }
+            _ => "this is not a compiled Strata model",
+        }));
     }
     let (header, packed) = bytes.split_at_checked(HEADER).ok_or(fail("the file is cut off"))?;
     let version = u32::from_le_bytes(header[8..12].try_into().expect("4 bytes"));

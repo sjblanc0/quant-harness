@@ -142,7 +142,7 @@ def backtest(
     end: Annotated[str | None, typer.Option(help="Last day; yesterday by default.")] = None,
     by: Annotated[str, typer.Option(help="Breakdown: year, quarter, month or week.")] = "year",
     model: Annotated[
-        Path | None, typer.Option(help="A .strata file to use instead of the deployment's model.")
+        Path | None, typer.Option(help="A .sco file to use instead of the deployment's model.")
     ] = None,
     collected: Annotated[
         bool, typer.Option("--collected", help="Use the collected data instead of the feeds.")
@@ -409,7 +409,7 @@ def replay(
     csv: Annotated[Path | None, typer.Option(help="Write all layers and weights here.")] = None,
     workspace: Root = None,
 ) -> None:
-    """Run a recorded decision of a .strata model again, and show how it came about."""
+    """Run a recorded decision of a .sco model again, and show how it came about."""
     from .replay import replay as run_again
 
     ws = _open(workspace)
@@ -557,11 +557,11 @@ def collect(
 
 @app.command()
 def show(
-    model: Annotated[str, typer.Argument(help="An installed model, a .strata file or a folder.")],
+    model: Annotated[str, typer.Argument(help="An installed model, a .sco file or a folder.")],
     json: Annotated[bool, typer.Option("--json", help="Everything but trained numbers.")] = False,
     workspace: Root = None,
 ) -> None:
-    """Check a .strata model and describe it."""
+    """Check a .sco model and describe it."""
     here = Path(model).expanduser()
     known = here.exists() or not installed.is_name(model)
     found = newest(str(here.absolute()) if known else model, places.find(workspace))
@@ -592,7 +592,7 @@ def models(workspace: Root = None) -> None:
 
 @app.command()
 def install(
-    file: Annotated[Path, typer.Argument(help="A compiled model, NAME.strata.")],
+    file: Annotated[Path, typer.Argument(help="A compiled model, NAME.sco.")],
     name: Annotated[str | None, typer.Option("--as", help="Another name than its own.")] = None,
     workspace: Root = None,
 ) -> None:
@@ -636,7 +636,7 @@ PASS_ON = {
 
 @app.command(**PASS_ON)
 def compile(ctx: typer.Context) -> None:
-    """Compile a recipe and its trained data into a .strata file."""
+    """Compile a recipe and its trained data into a .sco file."""
     _compiler("compile", ctx.args)
 
 
@@ -661,14 +661,14 @@ def refit(name: str, workspace: Root = None) -> None:
 def train(
     name: str,
     file: Annotated[
-        Path | None, typer.Option("--out", "-o", help="Where to save it; NAME.strata by default.")
+        Path | None, typer.Option("--out", "-o", help="Where to save it; NAME.sco by default.")
     ] = None,
     inputs: Annotated[
         Path | None, typer.Option(help="Only write what the training gets to this new folder.")
     ] = None,
     workspace: Root = None,
 ) -> None:
-    """Train a .strata model now and save it to a file, without putting it in charge."""
+    """Train a .sco model now and save it to a file, without putting it in charge."""
     ws = _open(workspace)
     trainer = ws.deployment(name).build_trainer()
     if trainer is None:

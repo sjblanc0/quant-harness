@@ -60,7 +60,7 @@ def test_the_memory_layout_of_an_array_does_not_matter(model):
 
 
 def test_a_file_gives_back_the_same_model(model, tmp_path):
-    path = tmp_path / "gap.strata"
+    path = tmp_path / "gap.sco"
     model.save(path)
     again = strata.load(path)
     assert again.to_bytes() == model.to_bytes() == path.read_bytes()
@@ -83,7 +83,7 @@ def test_problems_are_exceptions(model, tmp_path):
     with pytest.raises(TypeError):
         model.run(pipes(CLOSE.astype(str)))
     with pytest.raises(OSError):
-        strata.load(tmp_path / "none.strata")
+        strata.load(tmp_path / "none.sco")
     data = model.to_bytes()
     with pytest.raises(ValueError, match="damaged"):
         strata.from_bytes(data[:-1])

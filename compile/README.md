@@ -26,8 +26,8 @@ From the command line, in this directory:
 ```sh
 printf 'AAA BBB CCC' > symbols.txt
 strata compile tests/data/day.toml --data trees=tests/data/trees.txt \
-  --universe symbols.txt --through 2024-06-28 --out day-1.strata
-strata show day-1.strata
+  --universe symbols.txt --through 2024-06-28 --out day-1.sco
+strata show day-1.sco
 ```
 
 From Python:
@@ -36,7 +36,7 @@ From Python:
 import strata
 
 model = strata.build(recipe, universe=symbols, through="2024-06-28", data={"trees": booster})
-model.save("day-1.strata")
+model.save("day-1.sco")
 ```
 
 ## Documentation

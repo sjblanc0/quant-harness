@@ -89,7 +89,7 @@ SETTINGS = """# Settings for everything here. Remove a "#" to set one, then rest
 [defaults.execution]
 # use = "market"  # or "limit", "open", "close" or "slices"
 
-# Data that the daemon collects from the feeds of .strata models, for training and backtests.
+# Data that the daemon collects from the feeds of .sco models, for training and backtests.
 [storage]
 # collect = true
 # limit = "10GB"            # the oldest data goes when there is more

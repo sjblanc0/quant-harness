@@ -3,6 +3,7 @@
 import json
 import pickle
 import re
+import shutil
 from pathlib import Path
 
 import pandas as pd
@@ -10,7 +11,7 @@ import pytest
 import strata
 from typer.testing import CliRunner
 
-from strata_harness import Calendar, Costs, Synthetic, backtest
+from strata_harness import Calendar, Costs, Synthetic, backtest, installed
 from strata_harness.cli import app
 from strata_harness.config import ConfigError, Deployment, Workspace
 from strata_harness.exported import read_schedule
@@ -65,7 +66,7 @@ def publish(root, through="2024-05-31", rule="", universe=SYMBOLS, **changes):
         recipe = recipe.replace(old, new)
     (root / "models" / "m").mkdir(parents=True, exist_ok=True)
     model = strata.build(recipe, universe=universe, through=through)
-    model.save(root / "models" / "m" / f"{through}.strata")
+    model.save(root / "models" / "m" / f"{through}.sco")
 
 
 def deployment(root, text="", feeds=FEEDS):
@@ -201,8 +202,8 @@ def test_a_version_that_cannot_be_used_leaves_the_current_one_in_charge(tmp_path
     publish(tmp_path)
     engine = start(deployment(tmp_path))
     engine.run_due(Clock("2024-06-03 14:01Z"))
-    path = tmp_path / "models" / "m" / "2024-06-03.strata"
-    good = (path.parent / "2024-05-31.strata").read_bytes()
+    path = tmp_path / "models" / "m" / "2024-06-03.sco"
+    good = (path.parent / "2024-05-31.sco").read_bytes()
     path.write_bytes(good[:-5])
     engine.run_due(Clock("2024-06-04 12:46Z"))
     assert last(engine, "fit")[1] == "failed" and "damaged" in last(engine, "fit")[2]
@@ -243,7 +244,7 @@ def test_a_backtest_never_uses_a_version_from_its_future(tmp_path):
 
 
 def test_settings(tmp_path):
-    with pytest.raises(ConfigError, match="no .strata model"):
+    with pytest.raises(ConfigError, match="no .sco model"):
         start(deployment(tmp_path))
     publish(tmp_path)
     d = deployment(tmp_path, feeds='[refit]\nat = "open-1h"\nkeep = 2')
@@ -267,9 +268,7 @@ def test_settings(tmp_path):
 def test_one_file_can_be_deployed_too(tmp_path):
     publish(tmp_path)
     path = tmp_path / "m.toml"
-    path.write_text(
-        'model = "models/m/2024-05-31.strata"\n[data]\nuse = "synthetic"\nfreq = "5m"\n'
-    )
+    path.write_text('model = "models/m/2024-05-31.sco"\n[data]\nuse = "synthetic"\nfreq = "5m"\n')
     engine = start(Deployment.read(path))
     engine.run_due(Clock("2024-06-03 14:01Z"))
     assert last(engine)[1] == "done"
@@ -281,13 +280,36 @@ def test_one_file_can_be_deployed_too(tmp_path):
 def test_a_wrongly_named_file_is_refused(tmp_path):
     publish(tmp_path)
     folder = tmp_path / "models" / "m"
-    (folder / "2024-05-31.strata").rename(folder / "2024-06-07.strata")
-    with pytest.raises(ConfigError, match="call it 2024-05-31.strata"):
+    (folder / "2024-05-31.sco").rename(folder / "2024-06-07.sco")
+    with pytest.raises(ConfigError, match="call it 2024-05-31.sco"):
         start(deployment(tmp_path))
 
 
+def test_a_file_from_before_the_new_ending_or_a_script_is_explained(tmp_path):
+    publish(tmp_path)
+    folder = tmp_path / "models" / "m"
+    old = (folder / "2024-05-31.sco").rename(folder / "2024-05-31.strata")
+    path = tmp_path / "m.toml"
+    path.write_text(
+        'model = "models/m/2024-05-31.strata"\n[data]\nuse = "synthetic"\nfreq = "5m"\n'
+    )
+    shutil.copy(old, tmp_path / "models" / "day.strata")
+    for attempt, name in (
+        (lambda: start(deployment(tmp_path)), "2024-05-31"),
+        (lambda: start(Deployment.read(path)), "2024-05-31"),
+        (lambda: installed.find("day", tmp_path), "day"),
+    ):
+        with pytest.raises(ConfigError, match=f"rename it to {name}.sco"):
+            attempt()
+    old.write_text('model(name="m")')
+    with pytest.raises(ConfigError, match="run `strata compile` on it"):
+        start(deployment(tmp_path))
+    with pytest.raises(ConfigError, match="this is text"):
+        install(old, tmp_path)
+
+
 def damaged(root):
-    (root / "models" / "m" / "2024-06-07.strata").write_bytes(b"not a model")
+    (root / "models" / "m" / "2024-06-07.sco").write_bytes(b"not a model")
 
 
 def test_a_restart_goes_on_with_the_current_model_when_the_newest_is_unusable(tmp_path):
@@ -343,7 +365,7 @@ def test_a_model_compiled_as_in_the_guide_trades(tmp_path, monkeypatch):
     done = {}
     for step in steps:
         exec(step, done)
-    install(Path("day-1.strata"), tmp_path)
+    install(Path("day-1.sco"), tmp_path)
     Path("m.toml").write_text('model = "day-1"\n[data]\nuse = "synthetic"\nfreq = "5m"\n')
     engine = start(Deployment.read(tmp_path / "m.toml"))
     engine.run_due(Clock("2024-06-03 14:01Z"))
@@ -384,7 +406,7 @@ def test_a_daily_model_knows_what_it_holds(tmp_path):
     folder = tmp_path / "models" / "m"
     folder.mkdir(parents=True)
     model = strata.build(DAILY, universe=SYMBOLS, through="2024-05-31")
-    model.save(folder / "2024-05-31.strata")
+    model.save(folder / "2024-05-31.sco")
     path = tmp_path / "m.toml"
     path.write_text('model = "models/m"\n[data]\nuse = "synthetic"\nfreq = "1D"\n')
     d = Deployment.read(path)
@@ -473,9 +495,7 @@ def test_a_model_remembers_across_restarts_and_new_versions(tmp_path):
     folder.mkdir(parents=True)
 
     def save(through):
-        strata.build(REMEMBERS, universe=SYMBOLS, through=through).save(
-            folder / f"{through}.strata"
-        )
+        strata.build(REMEMBERS, universe=SYMBOLS, through=through).save(folder / f"{through}.sco")
 
     save("2024-05-31")
     path = tmp_path / "m.toml"
@@ -513,7 +533,7 @@ def test_a_decision_that_is_not_carried_out_is_not_remembered(tmp_path):
     folder = tmp_path / "models" / "m"
     folder.mkdir(parents=True)
     model = strata.build(REMEMBERS, universe=SYMBOLS, through="2024-05-31")
-    model.save(folder / "2024-05-31.strata")
+    model.save(folder / "2024-05-31.sco")
     path = tmp_path / "m.toml"
     limits = "[limits]\nmax_gross = 0.5\n"
     path.write_text(f'model = "models/m"\n{limits}[data]\nuse = "synthetic"\nfreq = "1D"\n')

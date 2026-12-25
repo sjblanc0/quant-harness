@@ -14,7 +14,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# Runs .strata models. Building it needs Rust.
+# Runs .sco models. Building it needs Rust.
 strata = [
     "strata-compile @ git+https://github.com/sjblanc0/strata-harness#subdirectory=compile/python",
 ]

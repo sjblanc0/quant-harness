@@ -5,6 +5,7 @@
 /data/
 /.plans/
 *.strata
+*.sco
 *.bundle
 .strata/
 .env*

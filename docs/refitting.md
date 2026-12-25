@@ -5,7 +5,7 @@ earlier versions for rollback.
 
 | Model | How it is retrained |
 |---|---|
-| Strata model | [A command](#strata-models) that gets the collected data and saves a new `.strata` file |
+| Strata model | [A command](#strata-models) that gets the collected data and saves a new `.sco` file |
 | Python model | [A `fit` method](#training-within-the-model) or [a trainer](#using-a-separate-trainer) |
 
 [Execution](#execution) and [versions](#versions-and-rollback) are the same for both. Strata models can also be
@@ -107,7 +107,7 @@ claims to be trained on later data than it was given.
 ```sh
 strata collect day-1 --since 2020-01-01     # get the history that the feeds have
 strata train day-1 --inputs job             # write what a training would get to ./job
-strata train day-1 --out new.strata         # train now and only save the result
+strata train day-1 --out new.sco            # train now and only save the result
 strata refit day-1                          # train now and activate the result
 ```
 

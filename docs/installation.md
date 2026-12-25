@@ -29,7 +29,7 @@ python3 -m venv ~/.local/share/strata
 ln -s ~/.local/share/strata/bin/strata ~/.local/bin/strata
 ```
 
-The Strata compiler is optional. Without `./compile/python`, Python models work, but `.strata` files
+The Strata compiler is optional. Without `./compile/python`, Python models work, but `.sco` files
 cannot be compiled or run, and Rust is not required.
 
 Create the user configuration in `~/.strata`:
@@ -73,7 +73,7 @@ data in `/var/lib/strata`. Run these steps as root from the repository root.
    `/etc/strata/deployments/`:
 
    ```sh
-   strata install day-1.strata
+   strata install day-1.sco
    ```
 
 5. Start the daemon, with the [broker keys](configuration.md#environment-variables) in its environment:

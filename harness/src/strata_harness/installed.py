@@ -1,4 +1,4 @@
-"""Installed models: ``models/<name>.strata`` in a workspace, a user's folder or the system's."""
+"""Installed models: ``models/<name>.sco`` in a workspace, a user's folder or the system's."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .errors import ConfigError
-from .exported import SUFFIX, _read
+from .exported import SCRIPT, SUFFIX, _not_compiled, _read
 from .places import is_system, layers, prepare
 
 NAME = re.compile(r"[A-Za-z0-9_-]{1,60}")
@@ -33,6 +33,9 @@ def find(name: str, root: Path) -> Path:
         for path in (folder / f"{name}{SUFFIX}", folder / name):
             if path.exists():
                 return path
+    for folder in folders:
+        if (path := folder / f"{name}{SCRIPT}").is_file():
+            raise ConfigError(_not_compiled(path))
     looked = ", ".join(str(folder) for folder in folders)
     raise ConfigError(f"no model called {name!r} is installed (looked in {looked})")
 

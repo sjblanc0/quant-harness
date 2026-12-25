@@ -200,7 +200,7 @@ path = "data/sentiment.parquet"
 | `"package.module:Class"` | A Python class, from the workspace or an installed package |
 | `"day-1"` | An [installed model](#installed-models) |
 | `"models/day-1"` | A directory of [model versions](deploying-models.md#versioned-directories) |
-| `"path/to/file.strata"` | A single file |
+| `"path/to/file.sco"` | A single file |
 
 ### `[params]`
 
@@ -273,11 +273,11 @@ returns a DataFrame. See [Tables](extending.md#tables).
 
 ## Installed models
 
-`strata install` checks a `.strata` file and copies it to the `models/` directory of the selected
+`strata install` checks a `.sco` file and copies it to the `models/` directory of the selected
 location. Deployments refer to it by name:
 
 ```sh
-strata install day-1.strata
+strata install day-1.sco
 ```
 
 ```toml
