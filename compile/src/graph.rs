@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use crate::data::Data;
 use crate::layers::{Blanks, Gives, Kind, Settings, Takes};
 use crate::memory::MEMORY;
-use crate::recipe::{Gaps, IfMissing, Per, Pipe, Recipe, Source as From};
+use crate::recipe::{Gaps, Group, IfMissing, Per, Pipe, Recipe, Source as From};
 use crate::{units, Problems, Result};
 
 /// What the compiler works out from a recipe.
@@ -41,6 +41,9 @@ pub struct Step {
     pub kind: &'static Kind,
     pub settings: Settings,
     pub inputs: Vec<Input>,
+    /// Which symbols it compares, and what has to be equal.
+    pub among: Option<Input>,
+    pub by: Option<Input>,
     pub data: Vec<String>,
     pub per: Per,
     /// The pipe whose bars it steps through, if it can be looked back over.
@@ -53,6 +56,8 @@ pub struct Step {
 pub enum Input {
     Field(String, String),
     Memory(String),
+    /// For every symbol, 1 if it is in the group and 0 if not.
+    Group(Vec<f64>),
     /// An earlier step.
     Step(usize),
 }
@@ -70,6 +75,7 @@ enum Source<'a> {
     Pipe(&'a str, Vec<&'a str>),
     Layer(&'a str),
     Memory(&'a str),
+    Group(&'a str),
 }
 
 /// What flows between layers.
@@ -82,9 +88,18 @@ struct Flow {
     pipe: Option<String>,
     /// Every symbol has the same bars.
     same_bars: bool,
+    /// The same for every bar, so it goes with any pipe.
+    constant: bool,
 }
 
-pub fn check(recipe: &Recipe, trained: &BTreeMap<String, Data>) -> Result<(Plan, Vec<Step>)> {
+/// How inputs refer to a group.
+const GROUP: &str = "group";
+
+pub fn check(
+    recipe: &Recipe,
+    trained: &BTreeMap<String, Data>,
+    universe: &[String],
+) -> Result<(Plan, Vec<Step>)> {
     let mut problems = vec![];
     let mut note = |place: &str, problem: String| problems.push(format!("{place}: {problem}"));
 
@@ -130,11 +145,24 @@ pub fn check(recipe: &Recipe, trained: &BTreeMap<String, Data>) -> Result<(Plan,
             note(&place, "a layer has the same name".into());
         }
     }
-    for (kind, taken) in
-        [("pipe", recipe.pipes.contains_key(MEMORY)), ("layer", recipe.layers.contains_key(MEMORY))]
-    {
-        if taken {
-            note(&format!("{kind} {MEMORY:?}"), "the name is taken by the recipe's memory".into());
+    for word in [MEMORY, GROUP] {
+        for (kind, taken) in
+            [("pipe", recipe.pipes.contains_key(word)), ("layer", recipe.layers.contains_key(word))]
+        {
+            if taken {
+                note(&format!("{kind} {word:?}"), "the name is reserved".into());
+            }
+        }
+    }
+    let mut groups: BTreeMap<&str, Vec<f64>> = BTreeMap::new();
+    for name in recipe.groups.keys() {
+        let place = format!("group {name:?}");
+        if let Err(e) = units::name(name) {
+            note(&place, e);
+        }
+        match members(recipe, name, universe) {
+            Ok(found) => drop(groups.insert(name, found)),
+            Err(e) => note(&place, e),
         }
     }
 
@@ -145,6 +173,12 @@ pub fn check(recipe: &Recipe, trained: &BTreeMap<String, Data>) -> Result<(Plan,
     let mut fields: BTreeSet<(&str, &str)> = BTreeSet::new();
     let mut data: BTreeSet<&str> = BTreeSet::new();
     let mut recalled: BTreeSet<&str> = BTreeSet::new();
+    let mut grouped: BTreeSet<&str> = BTreeSet::new();
+    for group in recipe.groups.values() {
+        if let Group::Except(rest) = group {
+            grouped.extend(rest.except.list().iter().map(String::as_str));
+        }
+    }
     for (name, saved) in &recipe.memory {
         let place = format!("memory {name:?}");
         if let Err(e) = units::name(name) {
@@ -178,6 +212,7 @@ pub fn check(recipe: &Recipe, trained: &BTreeMap<String, Data>) -> Result<(Plan,
         let count = match kind.takes {
             Takes::One | Takes::Field | Takes::Pipe(_) => of.len() == 1,
             Takes::Two => of.len() == 2,
+            Takes::TwoOrThree => of.len() == 2 || of.len() == 3,
             Takes::Four => of.len() == 4,
             Takes::OneOrTwo => of.len() == 1 || of.len() == 2,
             Takes::Any => !of.is_empty(),
@@ -185,13 +220,21 @@ pub fn check(recipe: &Recipe, trained: &BTreeMap<String, Data>) -> Result<(Plan,
         if !count {
             note(&place, format!("{} cannot take {} inputs", kind.name, of.len()));
         }
+        for (word, given, fits) in
+            [("among", &layer.among, kind.takes_among()), ("by", &layer.by, kind.takes_by())]
+        {
+            if given.is_some() && !fits {
+                note(&place, format!("{} does not take {word:?}", kind.name));
+            }
+        }
         let mut found = vec![];
-        for reference in of {
+        let choice = layer.among.iter().chain(&layer.by).map(|name| (name, Takes::One));
+        for (reference, takes) in of.iter().map(|name| (name, kind.takes)).chain(choice) {
             let (head, field) = match reference.split_once('.') {
                 Some((head, field)) => (head, Some(field)),
                 None => (reference.as_str(), None),
             };
-            let wanted = match kind.takes {
+            let wanted = match takes {
                 Takes::Pipe(wanted) => Some(wanted),
                 _ => None,
             };
@@ -222,7 +265,16 @@ pub fn check(recipe: &Recipe, trained: &BTreeMap<String, Data>) -> Result<(Plan,
                     kind.name,
                     wanted.join(" and ")
                 )),
-                (_, _, None) if head == MEMORY && kind.takes != Takes::Field => {
+                (_, _, None) if head == GROUP && takes != Takes::Field => {
+                    match recipe.groups.get_key_value(field.unwrap_or_default()) {
+                        Some((group, _)) => {
+                            grouped.insert(group);
+                            Ok(Source::Group(group))
+                        }
+                        None => Err(format!("there is no {reference:?}")),
+                    }
+                }
+                (_, _, None) if head == MEMORY && takes != Takes::Field => {
                     let field = field.unwrap_or_default();
                     match recipe.memory.get_key_value(field) {
                         Some((saved, _)) => {
@@ -232,7 +284,7 @@ pub fn check(recipe: &Recipe, trained: &BTreeMap<String, Data>) -> Result<(Plan,
                         None => Err(format!("nothing is saved as {reference:?}")),
                     }
                 }
-                (None, None, _) if kind.takes == Takes::Field => {
+                (None, None, _) if takes == Takes::Field => {
                     Err(format!("{} takes a pipe's field, not {reference:?}", kind.name))
                 }
                 (None, None, _) if recipe.layers.contains_key(head) => {
@@ -269,6 +321,13 @@ pub fn check(recipe: &Recipe, trained: &BTreeMap<String, Data>) -> Result<(Plan,
                     if let Err(e) = given.fits(of) {
                         note(&place, e);
                     }
+                    if let Data::States(states) = given {
+                        let state = layer.settings.get("state").and_then(|s| s.as_u64());
+                        if state.is_some_and(|s| s >= states.count() as u64) {
+                            let last = states.count() - 1;
+                            note(&place, format!("state: {file:?} has states 0 to {last}"));
+                        }
+                    }
                 }
             }
         }
@@ -283,6 +342,9 @@ pub fn check(recipe: &Recipe, trained: &BTreeMap<String, Data>) -> Result<(Plan,
     }
     for name in recipe.memory.keys().filter(|n| !recalled.contains(n.as_str())) {
         note(&format!("memory {name:?}"), "no layer uses it".into());
+    }
+    for name in recipe.groups.keys().filter(|n| !grouped.contains(n.as_str())) {
+        note(&format!("group {name:?}"), "no layer uses it".into());
     }
     for name in recipe.layers.keys().filter(|n| !used.contains(n.as_str())) {
         note(&format!("layer {name:?}"), "nothing uses it".into());
@@ -300,7 +362,35 @@ pub fn check(recipe: &Recipe, trained: &BTreeMap<String, Data>) -> Result<(Plan,
 
     let order = sort(&sources)?;
     let flows = flow(recipe, &order, &sources, &kinds)?;
-    plan(recipe, &order, &sources, kinds, flows)
+    plan(recipe, &order, &sources, &groups, kinds, flows)
+}
+
+/// For every symbol, 1 if it is in the group and 0 if not.
+fn members(
+    recipe: &Recipe,
+    name: &str,
+    universe: &[String],
+) -> std::result::Result<Vec<f64>, String> {
+    let listed = |symbols: &[String]| match symbols.iter().find(|s| !universe.contains(s)) {
+        Some(stranger) => Err(format!("the model does not trade {stranger:?}")),
+        None if symbols.is_empty() => Err("it has no symbols".into()),
+        None => Ok(universe.iter().map(|s| f64::from(u8::from(symbols.contains(s)))).collect()),
+    };
+    let others = match &recipe.groups[name] {
+        Group::Symbols(symbols) => return listed(symbols),
+        Group::Except(rest) => rest.except.list(),
+    };
+    let mut found = vec![1.0; universe.len()];
+    for other in others {
+        let Some(Group::Symbols(symbols)) = recipe.groups.get(other) else {
+            return Err(format!("except takes groups that list their symbols, not {other:?}"));
+        };
+        found.iter_mut().zip(listed(symbols)?).for_each(|(rest, other)| *rest -= *rest * other);
+    }
+    if !found.contains(&1.0) {
+        return Err("no symbol is left for it".into());
+    }
+    Ok(found)
 }
 
 /// Pipes that whoever runs the model fills come in a few forms.
@@ -342,7 +432,7 @@ fn sort<'a>(sources: &BTreeMap<&'a str, Vec<Source<'a>>>) -> Result<Vec<&'a str>
     for (name, from) in sources {
         let layers = from.iter().filter_map(|s| match s {
             Source::Layer(l) => Some(*l),
-            Source::Pipe(..) | Source::Memory(_) => None,
+            Source::Pipe(..) | Source::Memory(_) | Source::Group(_) => None,
         });
         waiting.insert(name, 0);
         for layer in layers {
@@ -370,6 +460,21 @@ fn sort<'a>(sources: &BTreeMap<&'a str, Vec<Source<'a>>>) -> Result<Vec<&'a str>
     Ok(order)
 }
 
+/// Whether a layer that looks back takes only the newest value of this input.
+fn takes_newest(kind: &Kind, input: usize) -> bool {
+    kind.name == "exposures" && input >= 2
+}
+
+/// Whether the bars of the two are the same moments. Those of two pipes are if both keep every bar
+/// of the exchange.
+fn in_step(recipe: &Recipe, a: &Flow, b: &Flow) -> bool {
+    let every = |f: &Flow| {
+        let pipe = recipe.pipes.get(f.pipe.as_ref()?)?;
+        (pipe.gaps == Gaps::Keep).then(|| units::duration(&pipe.every).ok())?
+    };
+    a.pipe == b.pipe || (every(a).is_some() && every(a) == every(b))
+}
+
 /// Follow the kind of value each layer gets and gives.
 fn flow(
     recipe: &Recipe,
@@ -391,6 +496,15 @@ fn flow(
                     blank: true,
                     pipe: Some(MEMORY.to_string()),
                     same_bars: true,
+                    constant: false,
+                },
+                Source::Group(_) => Flow {
+                    per: Per::Symbol,
+                    weights: false,
+                    blank: false,
+                    pipe: None,
+                    same_bars: true,
+                    constant: true,
                 },
                 Source::Pipe(name, _) => {
                     let pipe = &recipe.pipes[*name];
@@ -400,20 +514,53 @@ fn flow(
                         blank: pipe.if_missing == IfMissing::Blank || pipe.gaps == Gaps::Keep,
                         same_bars: pipe.gaps == Gaps::Keep,
                         pipe: (pipe.every != "irregular").then(|| name.to_string()),
+                        constant: false,
                     }
                 }
             })
             .collect();
         let mut note = |problem: String| problems.push(format!("layer {name:?}: {problem}"));
         let per_symbol = inputs.iter().any(|f| f.per == Per::Symbol);
-        let blank = inputs.iter().any(|f| f.blank);
-        let same = inputs.iter().all(|f| f.pipe == inputs[0].pipe);
-        let pipe = inputs[0].pipe.clone().filter(|_| same);
+        let layer = &recipe.layers[*name];
+        let choices = usize::from(layer.among.is_some()) + usize::from(layer.by.is_some());
+        let (own, choice) = inputs.split_at(inputs.len() - choices);
+        // A symbol without a value there is just not compared.
+        let blank =
+            own.iter().any(|f| f.blank) || (layer.by.is_some() && choice.iter().any(|f| f.blank));
+        // A layer steps through the bars of what changes from bar to bar.
+        let stepped = || {
+            let newest = |i: usize| takes_newest(kind, i);
+            inputs
+                .iter()
+                .enumerate()
+                .filter(move |(i, f)| !f.constant && !newest(*i))
+                .map(|(_, f)| f)
+        };
+        let main = stepped().next().unwrap_or(&inputs[0]);
+        let same = stepped().all(|f| in_step(recipe, main, f));
+        let pipe = main.pipe.clone().filter(|_| same);
         if inputs.iter().any(|f| f.weights) && !kind.takes_weights {
             note(format!("{} cannot take weights", kind.name));
         }
         if kind.across_symbols && !per_symbol {
             note(format!("{} needs one value per symbol, not one for the market", kind.name));
+        }
+        if let Some(odd) = choice.iter().find(|f| f.per == Per::Market || f.weights) {
+            let what = if odd.weights { "weights" } else { "one for the market" };
+            note(format!("among and by take one value per symbol, not {what}"));
+        }
+        if kind.name == "residual" && own.len() < 2 {
+            note(
+                "residual takes what to explain, and at least one input to explain it with".into(),
+            );
+        }
+        if kind.name == "exposures" {
+            if own[0].per != Per::Market || own[1].per != Per::Symbol {
+                note("exposures takes a series for the market, then one for each symbol".into());
+            }
+            if pipe.is_some() && !main.same_bars {
+                note("exposures needs every symbol to have the same bars: gaps = \"keep\"".into());
+            }
         }
         if settings.together() && !per_symbol {
             note(format!("{} takes symbols together, but no input has any", kind.name));
@@ -423,7 +570,8 @@ fn flow(
                 "but its input only has a newest value (layers that compare symbols have more \
                  if their pipe has gaps = \"keep\")"
             } else {
-                "so all of its inputs have to come from the same pipe"
+                "so all of its inputs have to come from the same pipe, or from pipes with equal \
+                 bars and gaps = \"keep\""
             };
             note(format!("{} looks back over bars, {why}", kind.name));
         }
@@ -438,16 +586,19 @@ fn flow(
             note("the memory has no sessions, so within does not apply".into());
         }
         let per = match kind.gives {
-            Gives::Market => Per::Market,
+            Gives::Market if layer.by.is_none() => Per::Market,
             _ if per_symbol => Per::Symbol,
             _ => Per::Market,
         };
         let weights = kind.gives == Gives::Weights;
         let blank = blank && kind.blanks == Blanks::Pass;
-        let same_bars = pipe.is_some() && inputs[0].same_bars;
+        let same_bars = pipe.is_some() && main.same_bars;
         let steps = !kind.newest_only && (same_bars || !kind.needs_same_bars);
         let pipe = pipe.filter(|_| steps);
-        flows.insert(name.to_string(), Flow { per, weights, blank, pipe, same_bars });
+        flows.insert(
+            name.to_string(),
+            Flow { per, weights, blank, pipe, same_bars, constant: false },
+        );
     }
     for (name, saved) in &recipe.memory {
         if flows[&saved.layer].per != saved.per {
@@ -470,6 +621,7 @@ fn plan<'a>(
     recipe: &Recipe,
     order: &[&'a str],
     sources: &BTreeMap<&'a str, Vec<Source<'a>>>,
+    groups: &BTreeMap<&str, Vec<f64>>,
     mut kinds: Kinds<'a>,
     mut flows: BTreeMap<String, Flow>,
 ) -> Result<(Plan, Vec<Step>)> {
@@ -481,15 +633,18 @@ fn plan<'a>(
     let mut memory: BTreeMap<String, usize> = BTreeMap::new();
     for name in order.iter().rev() {
         let (kind, settings) = &kinds[name];
-        let need = *layer_bars.entry(name).or_insert(1) + settings.lookback();
+        let own = *layer_bars.entry(name).or_insert(1);
+        let need = own + settings.lookback();
         if need > MOST_BARS {
             let problem = format!("layer {name:?}: it needs more than {MOST_BARS} bars");
             return Err(problem.into());
         }
-        for source in &sources[name] {
+        for (i, source) in sources[name].iter().enumerate() {
+            let need = if takes_newest(kind, i) { own } else { need };
             let bars = match source {
                 Source::Layer(layer) => layer_bars.entry(layer).or_default(),
                 Source::Memory(name) => memory.entry(name.to_string()).or_default(),
+                Source::Group(_) => continue,
                 Source::Pipe(pipe, _) => {
                     if kind.takes == Takes::Field {
                         let past = sessions.entry(pipe).or_default();
@@ -507,7 +662,7 @@ fn plan<'a>(
             let touched = sources[name].iter().any(|source| match source {
                 Source::Layer(layer) => reached.contains(layer),
                 Source::Pipe(p, _) => p == pipe,
-                Source::Memory(_) => false,
+                Source::Memory(_) | Source::Group(_) => false,
             });
             if touched {
                 reached.insert(name);
@@ -524,19 +679,26 @@ fn plan<'a>(
     let steps = order.iter().map(|name| {
         let (kind, settings) = kinds.remove(name).expect("every layer has a kind");
         let flow = flows.remove(*name).expect("every layer has a flow");
+        let layer = &recipe.layers[*name];
         let inputs = sources[name].iter().flat_map(|source| match source {
             Source::Layer(layer) => vec![Input::Step(place[layer])],
             Source::Memory(name) => vec![Input::Memory(name.to_string())],
+            Source::Group(name) => vec![Input::Group(groups[name].clone())],
             Source::Pipe(pipe, fields) => {
                 fields.iter().map(|f| Input::Field(pipe.to_string(), f.to_string())).collect()
             }
         });
+        let mut inputs: Vec<Input> = inputs.collect();
+        let by = layer.by.as_ref().and_then(|_| inputs.pop());
+        let among = layer.among.as_ref().and_then(|_| inputs.pop());
         Step {
             name: name.to_string(),
             kind,
             settings,
-            inputs: inputs.collect(),
-            data: recipe.layers[*name].data.as_ref().map_or(vec![], |d| d.list().to_vec()),
+            inputs,
+            among,
+            by,
+            data: layer.data.as_ref().map_or(vec![], |d| d.list().to_vec()),
             per: flow.per,
             pipe: flow.pipe,
             rows: layer_bars[name],

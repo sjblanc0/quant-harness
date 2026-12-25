@@ -15,6 +15,9 @@ pub struct Recipe {
     pub flat_from: Option<String>,
     pub pipes: BTreeMap<String, Pipe>,
     pub layers: BTreeMap<String, Layer>,
+    /// Named sets of symbols.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub groups: BTreeMap<String, Group>,
     /// What the next decision will know of this one, by name.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub memory: BTreeMap<String, Saved>,
@@ -96,11 +99,31 @@ pub struct Layer {
     #[serde(rename = "type")]
     pub kind: String,
     pub of: Names,
+    /// Only compare symbols for which this is true.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub among: Option<String>,
+    /// Only compare symbols that have the same value here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<String>,
     /// Trained data. Several are averaged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub data: Option<Names>,
     #[serde(flatten)]
     pub settings: BTreeMap<String, Value>,
+}
+
+/// Its symbols, or every symbol that is in none of the other groups it names.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Group {
+    Symbols(Vec<String>),
+    Except(Except),
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Except {
+    pub except: Names,
 }
 
 /// A layer whose newest values are kept for later decisions.

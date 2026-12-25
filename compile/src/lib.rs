@@ -11,10 +11,13 @@ mod file;
 mod formula;
 mod graph;
 mod layers;
+mod matrix;
 mod memory;
 mod network;
+mod normal;
 mod recipe;
 mod run;
+mod states;
 mod trees;
 mod units;
 
@@ -28,8 +31,11 @@ pub use file::{Model, FORMAT};
 pub use graph::{PipePlan, Plan};
 pub use memory::Memory;
 pub use network::{Network, Shape};
-pub use recipe::{Gaps, IfMissing, Layer, Names, Output, Per, Pipe, Recipe, Saved, Source};
+pub use recipe::{
+    Except, Gaps, Group, IfMissing, Layer, Names, Output, Per, Pipe, Recipe, Saved, Source,
+};
 pub use run::{Feed, Outcome};
+pub use states::States;
 pub use trees::{Forest, Transform, Tree};
 
 /// Everything wrong with a recipe or a file, one line each.
@@ -58,7 +64,7 @@ pub fn layer_types() -> impl Iterator<Item = (&'static str, &'static str)> {
 }
 
 /// Compile a recipe, written in TOML or as JSON. `data` holds what its layers were trained to, by
-/// name: LightGBM model text, a linear model as JSON, or an ONNX network.
+/// name: LightGBM model text, a linear model or states as JSON, or an ONNX network.
 pub fn build(
     recipe: &str,
     data: &BTreeMap<String, Vec<u8>>,
