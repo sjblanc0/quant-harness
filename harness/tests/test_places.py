@@ -2,8 +2,10 @@
 
 import json
 import os
+import re
 import stat
 import sys
+from pathlib import Path
 
 import pytest
 from typer.testing import CliRunner
@@ -11,6 +13,7 @@ from typer.testing import CliRunner
 from strata_harness import daemon, installed, places, settings
 from strata_harness.cli import _open, app
 from strata_harness.config import ConfigError, Workspace
+from strata_harness.templates import SETTINGS
 
 strata = pytest.importorskip("strata")
 
@@ -154,7 +157,7 @@ def test_settings_go_from_the_system_to_the_deployment(home):
     d = Workspace(mine).deployment("d")
     assert (d.grace, d.cash, d.limits) == ("3m", 7, {"max_gross": 1.0, "max_weight": 0.2})
     assert d.data == {"use": "parquet", "path": str(mine / "bars")}  # nothing left of alpaca
-    assert settings.read(mine)["ui"] == {"port": 9000}
+    assert settings.read(mine)["ui"] == {"enabled": True, "port": 9000}
 
     write(home / "etc" / "deployments" / "d.toml", file.read_text())
     d = Workspace(home / "etc").deployment("d")
@@ -168,6 +171,8 @@ def test_settings_go_from_the_system_to_the_deployment(home):
         ("[default]\ncash = 1", "unknown setting 'default'"),
         ("[defaults]\nlimits = 1", "must be a table"),
         ("cash =", "config.toml"),
+        ("[ui]\nenabled = 1", "true or false"),
+        ("[ui]\nport = 70000", "0 to 65535"),
     ],
 )
 def test_mistakes_in_the_settings_are_explained_and_do_not_stop_a_halt(home, text, message):
@@ -180,10 +185,21 @@ def test_mistakes_in_the_settings_are_explained_and_do_not_stop_a_halt(home, tex
     assert Workspace(mine).store().get("d@paper", "halted")
 
 
+def test_the_documented_settings_are_the_real_ones(home):
+    text = (Path(__file__).parents[2] / "docs" / "configuration.md").read_text()
+    shown = text.split("## `config.toml`")[1].split("```toml\n")[1].split("```")[0]
+    commented = "\n".join(re.sub(r"^# (?=\w+ = )", "", x) for x in SETTINGS.splitlines())
+    for example in (shown, commented):
+        write(home / "config" / "strata" / "config.toml", example)
+        found = settings.read(home / "config" / "strata")
+        assert found["ui"] == settings.UI and found["defaults"]["limits"]["max_gross"] == 1.0
+    assert set(found["defaults"]) == settings.DEFAULTS
+
+
 def test_init_keeps_what_is_there(home):
     run("init")
     mine = home / "config" / "strata"
-    assert settings.read(mine) == {"defaults": {}, "ui": {}}  # all of it is commented out
+    assert settings.read(mine) == {"defaults": {}, "ui": settings.UI}  # all of it is commented out
     write(mine / "config.toml", "[ui]\nport = 9000\n")
     run("init")
     assert "9000" in (mine / "config.toml").read_text()
@@ -232,6 +248,7 @@ def test_the_daemon_of_a_user(home):
         "class Cash(Model):\n    when = intraday('1m')\n    def decide(self, ctx):\n"
         "        return {}\n",
     )
+    write(mine / "config.toml", "[ui]\nport = 0\n")
     run("up", "-d")
     try:
         assert daemon.running_pid(Workspace(mine))

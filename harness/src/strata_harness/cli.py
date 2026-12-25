@@ -18,7 +18,7 @@ from rich.console import Console
 from rich.progress import Progress
 from rich.table import Table
 
-from . import daemon, installed, places, settings
+from . import daemon, installed, places
 from .backtest import backtest as run_backtest
 from .broker import Costs
 from .config import ConfigError, Deployment, Workspace, _make, newest
@@ -107,7 +107,7 @@ def new(folder: Path) -> None:
         path.write_text(text)
     out.print(f"Created [bold]{folder}[/]. Next:\n\n  cd {folder}", soft_wrap=True)
     out.print("  strata backtest example")
-    out.print("  strata up -d\n  strata ui")
+    out.print("  strata up -d")
 
 
 @app.command()
@@ -174,7 +174,7 @@ def backtest(
         if r is rows[-1]:
             table.add_section()
     out.print(table)
-    out.print(f"{result.fills} fills. See it with [bold]strata ui[/].")
+    out.print(f"{result.fills} fills.")
     if result.halted:
         out.print(f"[yellow]Trading halted partway: {result.halted}[/]")
 
@@ -206,12 +206,21 @@ def up(
         if child.poll() is not None:
             tail = "\n".join(log.read_text().splitlines()[-5:])
             raise ConfigError(f"the daemon could not start:\n{tail}")
-        if daemon.running_pid(ws) and any(ws.store().get(d.key, "seen") for d in deployments):
+        if daemon.dashboard(ws):
             break
         time.sleep(0.1)
     out.print(
         f"Running {len(deployments)} deployment(s) in the background. Log: {log}", soft_wrap=True
     )
+    _say_dashboard(ws)
+
+
+def _say_dashboard(ws: Workspace) -> None:
+    said = daemon.dashboard(ws) or {}
+    if said.get("url"):
+        out.print(f"Dashboard: {said['url']}")
+    elif said.get("problem"):
+        out.print(f"[yellow]No dashboard: {said['problem']}. Set another port in config.toml.[/]")
 
 
 @app.command()
@@ -239,6 +248,7 @@ def status(workspace: Root = None) -> None:
     store = ws.store()
     pid = daemon.running_pid(ws)
     out.print(f"Daemon {'[green]running[/]' if pid else '[yellow]stopped[/]'}")
+    _say_dashboard(ws)
     table = Table(box=SIMPLE_HEAD, padding=(0, 1), pad_edge=False)
     for column in ("Deployment", "Mode"):
         table.add_column(column, no_wrap=True)
@@ -505,21 +515,3 @@ def resume(name: str, workspace: Root = None) -> None:
     store.set(key, "peak", float(equity.iloc[-1]) if len(equity) else 0.0)
     store.set(key, "halted", None)
     out.print(f"{name} will trade at its next decision.")
-
-
-@app.command()
-def ui(
-    port: Annotated[int | None, typer.Option(help="8788 by default.")] = None,
-    workspace: Root = None,
-) -> None:
-    """Open the local web page."""
-    from .web import make_server
-
-    ws = _open(workspace)
-    port = port or settings.read(ws.root)["ui"].get("port", 8788)
-    server = make_server(ws, port)
-    out.print(f"http://127.0.0.1:{port}  (Ctrl-C to stop)")
-    try:
-        server.serve_forever()
-    except KeyboardInterrupt:
-        pass

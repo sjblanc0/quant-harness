@@ -1,4 +1,4 @@
-"""A read-only local web page over the workspace's records."""
+"""A read-only local web page over the workspace's records, served by the daemon."""
 
 from __future__ import annotations
 
@@ -10,7 +10,6 @@ from urllib.parse import parse_qs, urlsplit
 import pandas as pd
 
 from ..config import ConfigError, Deployment, Workspace
-from ..daemon import running_pid
 from ..report import PERIODS, breakdown, daily_returns, metrics
 from ..store import Store
 
@@ -61,7 +60,7 @@ def summary(d: Deployment, store: Store) -> dict:
 def overview(ws: Workspace) -> dict:
     store = ws.store()
     items = [{**summary(d, store), "curve": _points(store.equity(d.key))} for d in ws.deployments()]
-    return {"workspace": ws.name, "running": bool(running_pid(ws)), "deployments": items}
+    return {"workspace": ws.name, "deployments": items}
 
 
 def detail(ws: Workspace, name: str) -> dict:
@@ -93,8 +92,10 @@ def detail(ws: Workspace, name: str) -> dict:
     }
 
 
-def make_server(ws: Workspace, port: int = 8788) -> ThreadingHTTPServer:
+def make_server(ws: Workspace, port: int) -> ThreadingHTTPServer:
     class Handler(BaseHTTPRequestHandler):
+        timeout = 30  # browsers open connections that they may never use
+
         def do_GET(self) -> None:  # noqa: N802 - http.server's name
             host = self.headers.get("Host", "").rsplit(":", 1)[0]
             if host not in ("127.0.0.1", "localhost"):  # no other site may read this one
@@ -111,7 +112,7 @@ def make_server(ws: Workspace, port: int = 8788) -> ThreadingHTTPServer:
                     self._json(404, {"error": "not found"})
             except ConfigError as problem:
                 self._json(404, {"error": str(problem)})
-            except BrokenPipeError:
+            except ConnectionError:  # the browser left
                 pass
 
         def _json(self, status: int, payload: dict) -> None:

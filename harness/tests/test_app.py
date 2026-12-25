@@ -1,6 +1,7 @@
 """Workspaces, the command line, the daemon and the web page, end to end."""
 
 import json
+import socket
 import sys
 import threading
 import time
@@ -36,6 +37,7 @@ def harness(*args, ok=True):
 def ws(tmp_path, monkeypatch):
     monkeypatch.setattr("sys.path", list(sys.path))
     harness("new", tmp_path / "ws")
+    (tmp_path / "ws" / "config.toml").write_text("[ui]\nport = 0\n")
     yield Workspace(tmp_path / "ws")
     for name in [m for m in sys.modules if m.split(".")[0] == "models"]:
         del sys.modules[name]
@@ -111,6 +113,10 @@ def test_daemon_starts_trades_and_stops(ws):
             time.sleep(0.2)
         assert {o["symbol"] for o in store.rows("fills", "quick@paper")} == {"AAA", "BBB"}
         assert "running" in harness("status", "-w", ws.root).output
+        url = daemon.dashboard(ws)["url"]
+        assert url in harness("status", "-w", ws.root).output
+        with urllib.request.urlopen(f"{url}/api/deployment?name=quick", timeout=10) as answer:
+            assert json.loads(answer.read())["fills"]
         harness("halt", "quick", "-w", ws.root)
         deadline = time.time() + 20
         status = None
@@ -121,8 +127,25 @@ def test_daemon_starts_trades_and_stops(ws):
         harness("resume", "quick", "-w", ws.root)
     finally:
         assert "Stopped" in harness("down", "-w", ws.root).output
-    assert daemon.running_pid(ws) is None
+    assert daemon.running_pid(ws) is None and daemon.dashboard(ws) is None
+    with pytest.raises(urllib.error.URLError):
+        urllib.request.urlopen(url, timeout=10)
     assert store.db.execute("SELECT count(*) FROM events WHERE status='started'").fetchone()[0] == 0
+
+
+def test_the_dashboard_can_be_off_and_never_stops_trading(ws):
+    config = ws.root / "config.toml"
+    with socket.create_server(("127.0.0.1", 0)) as taken:
+        port = taken.getsockname()[1]
+        for text, problem in (("enabled = false", False), (f"port = {port}", True)):
+            config.write_text(f"[ui]\n{text}\n")
+            said = harness("up", "minute", "-d", "-w", ws.root).output
+            try:
+                assert "Running 1 deployment" in said and "http://" not in said
+                assert (f"No dashboard: port {port}" in said) == problem
+                assert daemon.running_pid(ws)
+            finally:
+                harness("down", "-w", ws.root)
 
 
 def test_daemon_backs_off_only_when_data_is_late():

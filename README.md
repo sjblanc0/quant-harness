@@ -42,10 +42,9 @@ cd my-desk
 strata backtest example
 strata up -d
 strata status
-strata ui
 ```
 
-The dashboard is served at <http://127.0.0.1:8788>. Stop the daemon with `strata down`.
+The daemon serves the dashboard at <http://127.0.0.1:8788>. Stop it with `strata down`.
 
 ## Usage
 
@@ -55,7 +54,7 @@ The dashboard is served at <http://127.0.0.1:8788>. Stop the daemon with `strata
 |---|---|
 | `strata new DIR` | Create a workspace |
 | `strata backtest NAME` | Backtest a deployment |
-| `strata up` | Start the daemon |
+| `strata up` | Start the daemon and the dashboard |
 | `strata status` | Show the state of each deployment |
 | `strata log NAME` | Show recent activity |
 | `strata compile RECIPE` | Compile a trained model into a `.strata` file |
@@ -104,6 +103,25 @@ max_drawdown = 0.15
 ```
 
 More examples are in [`examples/`](examples).
+
+## Configuration
+
+`config.toml` configures the dashboard and sets defaults for all deployments:
+
+```toml
+[ui]
+enabled = true
+port = 8788
+
+[defaults.data]
+use = "alpaca"
+
+[defaults.limits]
+max_drawdown = 0.25
+```
+
+It is read from the workspace, `~/.config/strata/` and `/etc/strata/`, in that order of priority. See
+the [configuration reference](docs/configuration.md#configtoml).
 
 ## Documentation
 
