@@ -54,6 +54,18 @@ of the same name is replaced.
 |---|---|
 | `--as NAME` | Install under a different name |
 
+### `strata data`
+
+List the [collected data](collected-data.md), its period and size, and problems with collecting it.
+
+### `strata collect [NAME...]`
+
+Collect data from the feeds of the given deployments, or of all of them, now.
+
+| Option | Description |
+|---|---|
+| `--since DATE` | Also fetch the history from this day on, as `YYYY-MM-DD` |
+
 ### `strata uninstall NAME`
 
 Remove an installed model. Fails if a deployment in the same location uses it.

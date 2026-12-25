@@ -178,6 +178,10 @@ def test_settings_go_from_the_system_to_the_deployment(home):
         ('[ui]\nrank_by = "luck"', "one of sharpe"),
         ('[ui]\ntimezone = "Mars/Base"', "America/New_York"),
         ("[ui]\ntitle = 1", "must be text"),
+        ("[storage]\nlimit = 10", "must be text"),
+        ('[storage]\nlimit = "10 apples"', "a size such as"),
+        ('[storage]\nevery = "1s"', '"5m" or longer'),
+        ('[storage]\ncollect = "yes"', "true or false"),
     ],
 )
 def test_mistakes_in_the_settings_are_explained_and_do_not_stop_a_halt(home, text, message):
@@ -202,6 +206,9 @@ def test_the_documented_settings_are_the_real_ones(home):
             and found["defaults"]["limits"]["max_gross"] == 1.0
         )
     assert set(found["defaults"]) == settings.DEFAULTS
+    assert found["storage"] == settings.STORAGE | {"path": "/mnt/disk/strata"}
+    for key in settings.STORAGE:
+        assert f"| `{key}` |" in text.split("### `[storage]`")[1].split("### ")[0]
     for key in settings.UI:  # each one is in the template and in the reference
         assert re.search(rf"^{key} = ", commented, re.M) and f"| `{key}` |" in text
 
@@ -209,7 +216,11 @@ def test_the_documented_settings_are_the_real_ones(home):
 def test_init_keeps_what_is_there(home):
     run("init")
     mine = home / ".strata"
-    assert settings.read(mine) == {"defaults": {}, "ui": settings.UI}  # all of it is commented out
+    assert settings.read(mine) == {
+        "defaults": {},
+        "ui": settings.UI,
+        "storage": settings.STORAGE,
+    }  # all of it is commented out
     write(mine / "config.toml", "[ui]\nport = 9000\n")
     run("init")
     assert "9000" in (mine / "config.toml").read_text()

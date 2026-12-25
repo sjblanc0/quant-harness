@@ -187,36 +187,56 @@ class _Pipe:
 
     def fetch(self, start: pd.Timestamp, end: pd.Timestamp) -> pd.DataFrame:
         """The feed's rows, checked: TIME, KNOWN, SYMBOL and the pipe's own field names."""
-        rows = self.connection.feed.fetch(self.symbols, start, end)
-        if not isinstance(rows, pd.DataFrame):
-            what = type(rows).__name__
-            raise FeedError(f"the feed of pipe {self.name!r} returned {what}, not a DataFrame")
-        theirs = [self.connection.names.get(f, f) for f in self.fields]
-        needed = {"time", *theirs} | (set() if self.market else {"symbol"})
-        if missing := sorted(needed - set(rows.columns)):
-            raise FeedError(f"the feed of pipe {self.name!r} returned no {missing}")
-        out = pd.DataFrame({TIME: pd.to_datetime(rows["time"])})
-        out[SYMBOL] = "" if self.market else rows["symbol"]
-        if known := "known_at" in rows:
-            out[KNOWN] = pd.to_datetime(rows["known_at"])
-            if out[KNOWN].dt.tz is None or out[KNOWN].isna().any():
-                raise FeedError(
-                    f"the feed of pipe {self.name!r}: known_at needs a time with a timezone"
-                )
-        elif self.every == IRREGULAR:
-            raise FeedError(
-                f"the feed of pipe {self.name!r} is irregular, so it has to say when each value "
-                "became known (known_at)"
-            )
-        for ours, their in zip(self.fields, theirs, strict=True):
-            if self.every == IRREGULAR and their in TIMES:
-                out[ours] = _ns(_utc(pd.DatetimeIndex(rows[their]))) / DAY
-            else:
-                out[ours] = rows[their].astype(float)
-        out = out[out[SYMBOL].isin(self.columns)].reset_index(drop=True)
-        if known:
-            out[KNOWN] = out[KNOWN].dt.tz_convert("UTC").dt.as_unit("ns")
-        return out
+        names = {f: self.connection.names.get(f, f) for f in self.fields}
+        who = f"the feed of pipe {self.name!r}"
+        return fetch_rows(self.connection.feed, self.symbols, start, end, names, who)
+
+
+def fetch_rows(
+    feed: Feed,
+    symbols: list[str],
+    start: pd.Timestamp,
+    end: pd.Timestamp,
+    names: Mapping[str, str],
+    who: str,
+    some: bool = False,
+) -> pd.DataFrame:
+    """A feed's rows, checked: TIME, KNOWN, SYMBOL and the fields. ``names`` maps the names of
+    the fields that are wanted to the feed's. ``some`` accepts that a field is not there."""
+    rows = feed.fetch(symbols, start, end)
+    if not isinstance(rows, pd.DataFrame):
+        raise FeedError(f"{who} returned {type(rows).__name__}, not a DataFrame")
+    market, irregular = getattr(feed, "per", "symbol") == "market", feed.freq == IRREGULAR
+    needed = {"time", *(() if some else names.values())} | (set() if market else {"symbol"})
+    if missing := sorted(needed - set(rows.columns)):
+        raise FeedError(f"{who} returned no {missing}")
+    out = pd.DataFrame({TIME: pd.to_datetime(rows["time"])})
+    out[SYMBOL] = "" if market else rows["symbol"]
+    if known := "known_at" in rows:
+        out[KNOWN] = pd.to_datetime(rows["known_at"])
+        if out[KNOWN].dt.tz is None or out[KNOWN].isna().any():
+            raise FeedError(f"{who}: known_at needs a time with a timezone")
+    elif irregular:
+        raise FeedError(
+            f"{who} is irregular, so it has to say when each value became known (known_at)"
+        )
+    for ours, theirs in names.items():
+        if irregular and theirs in TIMES:
+            out[ours] = _ns(_utc(pd.DatetimeIndex(rows[theirs]))) / DAY
+        elif theirs in rows:
+            out[ours] = rows[theirs].astype(float)
+    out = out[out[SYMBOL].isin([""] if market else symbols)].reset_index(drop=True)
+    if known:
+        out[KNOWN] = out[KNOWN].dt.tz_convert("UTC").dt.as_unit("ns")
+    return out
+
+
+def look_back(pipe: dict, bars: int) -> pd.Timedelta:
+    """How long before a decision the oldest value that an irregular pipe gives it may be."""
+    age = pd.Timedelta(pipe.get("max_age") or LOOKBACK)
+    if bars == 1:
+        return age
+    return max(age, pd.Timedelta(pipe.get("history") or max(LOOKBACK, bars * REPORT)))
 
 
 class _Regular(_Pipe):
@@ -351,10 +371,8 @@ class _Irregular(_Pipe):
     """Values that arrive when they arrive. A decision gets the newest ones that were known."""
 
     def load(self, start, end):
-        bars = self.plan["bars"]
         self.age = pd.Timedelta(self.max_age) if self.max_age else LOOKBACK
-        history = pd.Timedelta(self.history) if self.history else max(LOOKBACK, bars * REPORT)
-        back = self.age if bars == 1 else max(self.age, history)
+        back = look_back({"max_age": self.max_age, "history": self.history}, self.plan["bars"])
         rows = self.fetch(start - back, end).dropna(subset=self.fields)
         rows[TIME] = _utc(pd.DatetimeIndex(rows[TIME]))
         rows[COLUMN] = self.columns.get_indexer(rows[SYMBOL])

@@ -13,6 +13,7 @@ trading and live trading.
 - Backtests that replay the live schedule, reported at 1x and 2x costs
 - Paper and live trading through Alpaca, or a built-in simulated broker
 - Scheduled refitting with versioned models and rollback
+- Collection of all input data for retraining, within a configurable storage limit
 - Exposure, position and drawdown limits, enforced before orders are sent
 - A compiled model format, [Strata](docs/strata-format.md), for models trained in other projects
 - Pluggable data sources, feeds, brokers and trainers

@@ -15,12 +15,16 @@ import pandas as pd
 import typer
 from rich.box import SIMPLE_HEAD
 from rich.console import Console
+from rich.markup import escape
 from rich.progress import Progress
 from rich.table import Table
 
 from . import daemon, installed, places
+from .archive import show_size
 from .backtest import backtest as run_backtest
 from .broker import Costs
+from .collector import collect as collect_feed
+from .collector import wanted
 from .config import ConfigError, Deployment, Workspace, _make, newest
 from .exported import SUFFIX, _strata
 from .report import breakdown, metrics
@@ -391,6 +395,59 @@ def rollback(
     out.print(
         f"{name} uses the model from {to} from its next decision, until a refit brings a new one."
     )
+
+
+@app.command()
+def data(workspace: Root = None) -> None:
+    """List the data that was collected from feeds, and the space it takes."""
+    ws = _open(workspace)
+    archive, options = ws.archive(), ws.storage()
+    users = {name: ", ".join(w.users) for name, w in wanted(ws.deployments(), archive).items()}
+    table = Table(box=SIMPLE_HEAD, padding=(0, 1), pad_edge=False)
+    for column in ("Dataset", "Used by", "From", "To", "Size"):
+        table.add_column(column, overflow="fold", justify="right" if column == "Size" else "left")
+    found = archive.datasets()
+    for each in found:
+        first, last = (f"{t:%Y-%m-%d}" for t in each.span) if each.span else ("–", "–")
+        table.add_row(each.id, users.get(each.id, "–"), first, last, show_size(each.size))
+    if found:
+        out.print(table)
+    for each in found:
+        if problem := each.about.get("problem"):
+            out.print(f"[red]{each.id}: {escape(problem)}[/]", soft_wrap=True)
+    total = show_size(sum(each.size for each in found))
+    out.print(f"{total} of {options['limit']} in {archive.folder}", soft_wrap=True)
+    if not options["collect"]:
+        out.print("The daemon does not collect data: collect is off in config.toml.")
+
+
+@app.command()
+def collect(
+    names: Names = None,
+    since: Annotated[
+        str | None, typer.Option(help="Fetch everything from this day on, for a head start.")
+    ] = None,
+    workspace: Root = None,
+) -> None:
+    """Collect data from the feeds of deployments now. The daemon does so by itself."""
+    try:
+        start = pd.Timestamp(since, tz="UTC") if since else None
+    except ValueError as problem:
+        raise ConfigError(f"--since {since}: use a day such as 2020-01-31") from problem
+    ws = _open(workspace)
+    deployments, archive = _pick(ws, names), ws.archive()
+    if not (feeds := wanted(deployments, archive)):
+        raise ConfigError(f"nothing to collect: only {SUFFIX} models have feeds")
+    failed = False
+    for name, w in feeds.items():
+        try:
+            count = collect_feed(w, archive.dataset(w.about), daemon.utcnow(), start)
+            out.print(f"{name}: {count:,} new rows")
+        except Exception as problem:  # that of a feed can be anything
+            failed = True
+            errors.print(f"{name}: {type(problem).__name__}: {problem}", style="red")
+    if failed:
+        raise typer.Exit(1)
 
 
 @app.command()
