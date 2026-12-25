@@ -34,8 +34,8 @@ class AlreadyRunning(ConfigError):
 @contextmanager
 def only_one(ws: Workspace):
     """Hold the workspace lock, so that nothing is ever traded twice."""
-    ws.make_state()
-    with open(ws.state / "daemon.lock", "a+") as lock:
+    ws.make_data()
+    with open(ws.data / "daemon.lock", "a+") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as busy:
@@ -52,7 +52,7 @@ def only_one(ws: Workspace):
 def running_pid(ws: Workspace) -> int | None:
     """The daemon's process id, or None if nothing holds the lock."""
     try:
-        with open(ws.state / "daemon.lock") as lock:
+        with open(ws.data / "daemon.lock") as lock:
             try:
                 fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
             except BlockingIOError:

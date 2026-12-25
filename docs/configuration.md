@@ -4,10 +4,10 @@
 
 | | User | System (root) | Workspace |
 |---|---|---|---|
-| Settings | `~/.config/strata/config.toml` | `/etc/strata/config.toml` | `config.toml` |
-| Deployments | `~/.config/strata/deployments/` | `/etc/strata/deployments/` | `deployments/` |
-| Installed models | `~/.config/strata/models/` | `/etc/strata/models/` | `models/` |
-| Records and logs | `~/.local/state/strata/` | `/var/lib/strata/` | `.strata/` |
+| Settings | `~/.strata/config.toml` | `/etc/strata/config.toml` | `config.toml` |
+| Deployments | `~/.strata/deployments/` | `/etc/strata/deployments/` | `deployments/` |
+| Installed models | `~/.strata/models/` | `/etc/strata/models/` | `models/` |
+| [Data](#data-directory) | `~/.strata/` | `/var/lib/strata/` | `.strata/` |
 | Created by | `strata init` | `sudo strata init` | `strata new DIR` |
 
 Commands select a location in this order:
@@ -16,6 +16,24 @@ Commands select a location in this order:
 2. The system location, if run as root
 3. The current directory, if it contains `deployments/`
 4. The user location
+
+The home directory itself cannot be a workspace, because its `.strata/` is the user location.
+
+### Data directory
+
+Everything the harness writes is in the data directory. Settings, deployments and models are never
+written by the daemon.
+
+| Name | Contents |
+|---|---|
+| `strata.db` | Decisions, orders, equity, model versions and the saved values of models |
+| `daemon.log` | Log of a daemon started with `strata up -d` |
+| `daemon.lock` | Prevents two daemons from running for the same location |
+
+The data directory shows what is traded and held. It is readable only by its owner. In the user
+location, this applies to all of `~/.strata`.
+
+To store the user location elsewhere, such as on a larger disk, set `STRATA_HOME` to an absolute path.
 
 ## `config.toml`
 
@@ -62,7 +80,7 @@ The daemon serves the [dashboard](operations.md#dashboard).
 |---|---|---|
 | `enabled` | `true` | Whether the daemon serves the dashboard |
 | `port` | `8788` | Port on `127.0.0.1`. `0` selects a free port, shown by `strata status` |
-| `title` | workspace name | Title of the overview, to tell several dashboards apart |
+| `title` | workspace name, `personal` or `system` | Title of the overview, to tell several dashboards apart |
 | `theme` | `"auto"` | `"light"`, `"dark"`, or `"auto"` to follow the system |
 | `timezone` | `"local"` | Time zone of times and chart dates, such as `"America/New_York"`. `"local"` uses that of the browser |
 | `refresh` | `5` | Seconds between updates, from 1 to 3600 |
@@ -96,7 +114,7 @@ that live trading is always enabled individually.
 Settings are read in this order. Later files override earlier ones, key by key:
 
 1. `/etc/strata/config.toml`
-2. `~/.config/strata/config.toml`
+2. `~/.strata/config.toml`
 3. `config.toml` in the workspace
 4. The deployment file, for `[defaults]`
 
@@ -245,7 +263,6 @@ User models are readable only by their owner. System models are readable by all 
 |---|---|
 | `ALPACA_PAPER_KEY`, `ALPACA_PAPER_SECRET` | Credentials of the paper account, also used for market data |
 | `ALPACA_LIVE_KEY`, `ALPACA_LIVE_SECRET` | Credentials of the live account |
-| `XDG_CONFIG_HOME` | Overrides `~/.config` |
-| `XDG_STATE_HOME` | Overrides `~/.local/state` |
+| `STRATA_HOME` | Overrides `~/.strata`. Must be an absolute path |
 
 Market data uses the live credentials if `[data]` sets `live = true`.

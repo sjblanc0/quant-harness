@@ -10,7 +10,7 @@ from pathlib import Path
 
 from .errors import ConfigError
 from .exported import SUFFIX, _read
-from .places import is_system, layers
+from .places import is_system, layers, prepare
 
 NAME = re.compile(r"[A-Za-z0-9_-]{1,60}")
 
@@ -55,8 +55,8 @@ def install(source: Path, root: Path, name: str | None = None) -> tuple[Path, st
     name = name or model.name
     if not is_name(name):
         raise ConfigError(f"{name!r} cannot be a name: use letters, digits, '-' and '_', or --as")
-    folder = root / "models"
-    folder.mkdir(parents=True, exist_ok=True)
+    folder = prepare(root) / "models"
+    folder.mkdir(exist_ok=True)
     path = folder / f"{name}{SUFFIX}"
     before = None
     if path.exists():

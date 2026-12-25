@@ -40,7 +40,7 @@ Root = Annotated[
     typer.Option(
         "--workspace",
         "-w",
-        help="Workspace folder. By default this one if it is a workspace, else ~/.config/strata, "
+        help="Workspace folder. By default this one if it is a workspace, else ~/.strata, "
         "or /etc/strata for root.",
     ),
 ]
@@ -65,14 +65,9 @@ def _open(folder: Path | None) -> Workspace:
     """The workspace a command is about, and the right to its records."""
     ws = Workspace(places.find(folder))
     places.step_down(ws.root)
-    if (ws.root / ".harness").exists() and not ws.state.exists():
-        raise ConfigError(
-            f"{ws.root} has records from before the command was called strata. Stop the old "
-            "daemon, then: mv .harness .strata && mv .strata/harness.db .strata/strata.db"
-        )
-    if ws.state.exists() and not os.access(ws.state, os.R_OK | os.W_OK | os.X_OK):
-        owner = pwd.getpwuid(ws.state.stat().st_uid).pw_name
-        raise ConfigError(f"{ws.state} belongs to {owner}; try again with sudo")
+    if ws.data.exists() and not os.access(ws.data, os.R_OK | os.W_OK | os.X_OK):
+        owner = pwd.getpwuid(ws.data.stat().st_uid).pw_name
+        raise ConfigError(f"{ws.data} belongs to {owner}; try again with sudo")
     return ws
 
 
@@ -112,15 +107,17 @@ def new(folder: Path) -> None:
 
 @app.command()
 def init(workspace: Root = None) -> None:
-    """Set up the folders for yourself in ~/.config/strata, or as root the system's."""
+    """Set up the folders for yourself in ~/.strata, or as root the system's."""
     root = workspace or (places.SYSTEM if os.geteuid() == 0 else places.user())
+    places.check_moved(root)
+    places.prepare(root)
     for folder in (root / "deployments", root / "models"):
-        folder.mkdir(parents=True, exist_ok=True)
+        folder.mkdir(exist_ok=True)
     path = root / places.SETTINGS
     if not path.exists():
         path.write_text(SETTINGS)
-    state = Workspace(root).make_state()
-    out.print(f"Settings, deployments and models: {root}\nRecords: {state}", soft_wrap=True)
+    data = Workspace(root).make_data()
+    out.print(f"Settings, deployments and models: {root}\nData: {data}", soft_wrap=True)
     if not places.is_system(root):
         return
     try:
@@ -128,7 +125,7 @@ def init(workspace: Root = None) -> None:
     except KeyError:
         out.print("There is no user called strata yet; the daemon should not run as root.")
         return
-    os.chown(state, owner.pw_uid, owner.pw_gid)
+    os.chown(data, owner.pw_uid, owner.pw_gid)
 
 
 @app.command()
@@ -195,7 +192,7 @@ def up(
         return daemon.run(ws, deployments, live)
     if daemon.running_pid(ws):
         raise daemon.AlreadyRunning(f"strata is already running for {ws.root}")
-    log = ws.make_state() / "daemon.log"
+    log = ws.make_data() / "daemon.log"
     command = [sys.executable, "-m", "strata_harness", "up", *(names or []), "-w", str(ws.root)]
     with open(log, "a") as sink:
         child = subprocess.Popen(

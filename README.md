@@ -120,7 +120,7 @@ use = "alpaca"
 max_drawdown = 0.25
 ```
 
-It is read from the workspace, `~/.config/strata/` and `/etc/strata/`, in that order of priority. See
+It is read from the workspace, `~/.strata/` and `/etc/strata/`, in that order of priority. See
 the [configuration reference](docs/configuration.md#configtoml).
 
 ## Documentation

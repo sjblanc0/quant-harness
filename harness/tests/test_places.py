@@ -4,6 +4,7 @@ import json
 import os
 import re
 import stat
+import subprocess
 import sys
 from pathlib import Path
 
@@ -39,9 +40,9 @@ def run(*args, ok=True):
 def home(tmp_path, monkeypatch):
     """A user and a system that are not the real ones."""
     monkeypatch.setattr(places, "SYSTEM", tmp_path / "etc")
-    monkeypatch.setattr(places, "SYSTEM_STATE", tmp_path / "var")
-    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
-    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    monkeypatch.setattr(places, "SYSTEM_DATA", tmp_path / "var")
+    monkeypatch.delenv("STRATA_HOME", raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setattr("sys.path", list(sys.path))
     (tmp_path / "work").mkdir()
     monkeypatch.chdir(tmp_path / "work")
@@ -85,18 +86,18 @@ def test_compile_is_part_of_the_same_command(home):
 def test_without_root_everything_is_your_own(home):
     file = compiled(home)
     assert "trained through 2024-05-31." in run("install", file).output.replace("\n", " ")
-    path = home / "config" / "strata" / "models" / "day-1.strata"
+    path = home / ".strata" / "models" / "day-1.strata"
     assert path.read_bytes() == file.read_bytes()
     assert stat.S_IMODE(path.stat().st_mode) == 0o600
-    write(home / "config" / "strata" / "deployments" / "d.toml", 'model = "day-1"')
+    write(home / ".strata" / "deployments" / "d.toml", 'model = "day-1"')
     assert "not started" in run("status").output
-    records = home / "state" / "strata"
+    records = home / ".strata"
     assert (records / "strata.db").exists() and stat.S_IMODE(records.stat().st_mode) == 0o700
     assert run("show", "day-1").output == strata.load(path).summary()
     assert json.loads(run("show", file, "--json").output)["through"] == "2024-05-31"
     with pytest.raises(ConfigError, match="used by d"):
         run("uninstall", "day-1")
-    (home / "config" / "strata" / "deployments" / "d.toml").unlink()
+    (home / ".strata" / "deployments" / "d.toml").unlink()
     run("uninstall", "day-1")
     assert not path.exists() and "No models" in run("models").output
 
@@ -105,7 +106,7 @@ def test_a_newer_file_replaces_the_installed_one(home):
     run("install", compiled(home))
     said = run("install", compiled(home, "2024-06-28")).output.replace("\n", " ")
     assert "trained through 2024-06-28, replacing 2024-05-31" in said
-    folder = home / "config" / "strata" / "models"
+    folder = home / ".strata" / "models"
     assert [p.name for p in folder.iterdir()] == ["day-1.strata"]
     with pytest.raises(ConfigError):
         run("install", write(home / "bad.strata", "not a model"))
@@ -120,7 +121,7 @@ def test_root_installs_for_everyone_and_a_user_can_have_their_own(home, monkeypa
         run("install", compiled(home))
     everyone = home / "etc" / "models" / "day-1.strata"
     assert stat.S_IMODE(everyone.stat().st_mode) == 0o644
-    mine = home / "config" / "strata"
+    mine = home / ".strata"
     assert installed.find("day-1", mine) == everyone
     run("install", compiled(home, "2024-06-28"))
     assert installed.find("day-1", mine) == mine / "models" / "day-1.strata"
@@ -131,14 +132,12 @@ def test_root_installs_for_everyone_and_a_user_can_have_their_own(home, monkeypa
 
 
 def test_a_command_finds_its_workspace(home, monkeypatch):
-    assert places.find(None) == home / "config" / "strata"
+    assert places.find(None) == home / ".strata"
     (home / "work" / "deployments").mkdir()
     assert places.find(None) == home / "work"
-    assert Workspace(places.find(None)).state == home / "work" / ".strata"
+    assert Workspace(places.find(None)).data == home / "work" / ".strata"
     monkeypatch.setattr(os, "geteuid", lambda: 0)
     assert places.find(None) == home / "etc"  # never whatever folder root happens to be in
-    monkeypatch.setenv("XDG_CONFIG_HOME", "relative")
-    assert places.user().is_absolute()
 
 
 def test_settings_go_from_the_system_to_the_deployment(home):
@@ -147,7 +146,7 @@ def test_settings_go_from_the_system_to_the_deployment(home):
         '[defaults]\ngrace = "3m"\ncash = 5\n[defaults.data]\nuse = "alpaca"\nlive = true\n'
         "[defaults.limits]\nmax_gross = 1.0\nmax_weight = 0.1\n",
     )
-    mine = home / "config" / "strata"
+    mine = home / ".strata"
     write(
         mine / "config.toml",
         '[defaults]\ncash = 6\n[defaults.data]\nuse = "parquet"\npath = "bars"\n'
@@ -182,7 +181,7 @@ def test_settings_go_from_the_system_to_the_deployment(home):
     ],
 )
 def test_mistakes_in_the_settings_are_explained_and_do_not_stop_a_halt(home, text, message):
-    mine = home / "config" / "strata"
+    mine = home / ".strata"
     write(mine / "config.toml", text)
     write(mine / "deployments" / "d.toml", 'model = "m:M"\nsymbols = ["A"]')
     with pytest.raises(ConfigError, match=message):
@@ -196,8 +195,8 @@ def test_the_documented_settings_are_the_real_ones(home):
     shown = text.split("## `config.toml`")[1].split("```toml\n")[1].split("```")[0]
     commented = "\n".join(re.sub(r"^# (?=\w+ = )", "", x) for x in SETTINGS.splitlines())
     for example in (shown, commented):
-        write(home / "config" / "strata" / "config.toml", example)
-        found = settings.read(home / "config" / "strata")
+        write(home / ".strata" / "config.toml", example)
+        found = settings.read(home / ".strata")
         assert (
             found["ui"] | {"title": ""} == settings.UI
             and found["defaults"]["limits"]["max_gross"] == 1.0
@@ -209,12 +208,12 @@ def test_the_documented_settings_are_the_real_ones(home):
 
 def test_init_keeps_what_is_there(home):
     run("init")
-    mine = home / "config" / "strata"
+    mine = home / ".strata"
     assert settings.read(mine) == {"defaults": {}, "ui": settings.UI}  # all of it is commented out
     write(mine / "config.toml", "[ui]\nport = 9000\n")
     run("init")
     assert "9000" in (mine / "config.toml").read_text()
-    assert (mine / "deployments").is_dir() and (home / "state" / "strata").is_dir()
+    assert (mine / "deployments").is_dir() and (home / ".strata").is_dir()
 
 
 def test_root_becomes_the_owner_of_the_records(home, root, monkeypatch):
@@ -246,8 +245,45 @@ def test_old_records_are_not_passed_over(home):
         run("status")
 
 
+def test_what_an_earlier_version_kept_for_a_user_is_not_passed_over(home):
+    old = write(home / ".config" / "strata" / "deployments" / "d.toml", 'model = "m:M"')
+    write(home / ".local" / "state" / "strata" / "strata.db", "")
+    for command in (["status"], ["init"], ["models"], ["install", compiled(home)]):
+        with pytest.raises(ConfigError, match="earlier version") as said:
+            run(*command)
+    assert not (home / ".strata").exists()
+    subprocess.run(str(said.value).split("then: ")[1], shell=True, check=True)
+    assert (home / ".strata" / "strata.db").exists() and not old.exists()
+    assert places.find(None) == home / ".strata"
+
+
+def test_a_user_can_keep_everything_elsewhere(home, monkeypatch):
+    monkeypatch.setenv("STRATA_HOME", str(home / "disk" / "strata"))
+    run("init")
+    assert places.data(places.find(None)) == home / "disk" / "strata"
+    assert not (home / ".strata").exists()
+    monkeypatch.setenv("STRATA_HOME", "relative")
+    with pytest.raises(ConfigError, match="absolute"):
+        run("status")
+
+
+def test_nobody_else_can_read_the_folder_of_a_user(home):
+    (home / ".strata").mkdir(mode=0o755)
+    (home / ".strata").chmod(0o755)
+    run("install", compiled(home))
+    assert stat.S_IMODE((home / ".strata").stat().st_mode) == 0o700
+
+
+def test_a_home_folder_is_not_a_workspace(home, monkeypatch):
+    (home / "deployments").mkdir()  # of something else, perhaps
+    monkeypatch.chdir(home)
+    assert places.find(None) == home / ".strata"
+    with pytest.raises(ConfigError, match="cannot be a workspace"):
+        run("status", "-w", home)
+
+
 def test_the_daemon_of_a_user(home):
-    mine = home / "config" / "strata"
+    mine = home / ".strata"
     write(
         mine / "deployments" / "d.toml",
         'model = "strategies.cash:Cash"\nsymbols = ["A"]\ncalendar = "24/7"\n'
@@ -266,4 +302,4 @@ def test_the_daemon_of_a_user(home):
         assert "Daemon running" in run("status").output
     finally:
         assert "Stopped" in run("down").output
-    assert (home / "state" / "strata" / "daemon.log").exists()
+    assert (home / ".strata" / "daemon.log").exists()
