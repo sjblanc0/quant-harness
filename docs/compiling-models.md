@@ -117,8 +117,8 @@ strata install day-1.strata
 See [Deploying Strata models](deploying-models.md) for the next steps. To update the model, repeat the
 build with newer data and install the result.
 
-To backtest across several versions, save each one in a
-[versioned directory](deploying-models.md#versioned-directories).
+To backtest a model without deploying it, or several versions of it in a walk-forward test, see
+[Backtest from Python](backtesting.md#backtest-from-python).
 
 ## PyTorch networks
 

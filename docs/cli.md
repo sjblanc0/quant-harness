@@ -87,13 +87,20 @@ List installed models.
 
 ### `strata backtest NAME`
 
-Backtest a deployment.
+[Backtest](backtesting.md) a deployment and save the result.
 
 | Option | Default | Description |
 |---|---|---|
 | `--start DATE` | `2015-01-01` | First day |
 | `--end DATE` | yesterday | Last day |
 | `--by PERIOD` | `year` | Breakdown by `year`, `quarter`, `month` or `week` |
+| `--model FILE` | the deployment's | Another `.strata` file to use |
+| `--collected` | off | Use the [collected data](collected-data.md) instead of the feeds |
+| `--note TEXT` | none | Remark saved with the result |
+
+### `strata backtests [NAME]`
+
+List saved backtests, newest first, of one deployment or of all. `-n` sets how many, 20 by default.
 
 ### `strata up [NAME...]`
 

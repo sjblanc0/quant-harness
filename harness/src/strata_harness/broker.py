@@ -113,6 +113,7 @@ class SimBroker:
         fractional: bool = True,
     ):
         self.symbols, self.costs, self.fractional = list(symbols), costs or Costs(), fractional
+        self._column = {symbol: i for i, symbol in enumerate(self.symbols)}
         self.cash = float(cash)
         self.time = start  # everything up to here is settled
         self.qty = np.zeros(len(self.symbols))
@@ -156,7 +157,7 @@ class SimBroker:
     def _fill(self, start: pd.Timestamp, opens: np.ndarray) -> list[Fill]:
         fills = []
         for symbol, order in list(self.pending.items()):
-            j = self.symbols.index(symbol)
+            j = self._column[symbol]
             price = float(opens[j])
             if start < order.at or not np.isfinite(price):
                 continue  # the order waits for the symbol's next bar

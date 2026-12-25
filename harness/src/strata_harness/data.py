@@ -66,8 +66,10 @@ class Bars:
         start, end, keep = bar_times(pd.DatetimeIndex(wide.index), freq, cal)
         wide = wide[keep]
         wide.index = end = pd.DatetimeIndex(end).as_unit("ns").rename("time")
+        # Plain Python strings: pandas takes long to go through its own kind one by one.
+        columns = pd.Index(symbols, dtype=object)
         return cls(
-            *(wide[f].reindex(columns=symbols).astype(float) for f in FIELDS),
+            *(wide[f].reindex(columns=columns).astype(float) for f in FIELDS),
             start=pd.DatetimeIndex(start).as_unit("ns"),
         )
 

@@ -9,6 +9,7 @@
 | [Writing models](writing-models.md) | Implement, backtest and deploy a Python model |
 | [Compiling models](compiling-models.md) | Export a trained model to a `.strata` file |
 | [Deploying Strata models](deploying-models.md) | Run a `.strata` file |
+| [Backtesting](backtesting.md) | Test models on history, and compare the results |
 | [Refitting](refitting.md) | Retrain on a schedule, manage versions and roll back |
 | [Collected data](collected-data.md) | Data that the daemon saves for training |
 | [Operations](operations.md) | Paper and live trading, monitoring and troubleshooting |

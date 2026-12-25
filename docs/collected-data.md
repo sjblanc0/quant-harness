@@ -1,7 +1,8 @@
 # Collected data
 
 The daemon saves what the feeds of Strata models deliver. The collected data can be used to retrain models
-and for research.
+and for [backtests](backtesting.md) that do not depend on
+the feeds.
 
 Collection is enabled by default. It runs separately from trading and never delays a decision.
 

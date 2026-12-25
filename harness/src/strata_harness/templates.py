@@ -91,7 +91,8 @@ SETTINGS = """# Settings for everything here. Remove a "#" to set one, then rest
 # collect = true
 # limit = "10GB"            # the oldest data goes when there is more
 # every = "session"         # or "15m", for feeds that only know the present
-# path = "/mnt/disk/strata" # another place for it
+# path = "/mnt/disk/strata" # another place for it, and for backtests
+# backtests = 200           # how many to keep
 
 # The dashboard, which the daemon serves on this computer only.
 [ui]

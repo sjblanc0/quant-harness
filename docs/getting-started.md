@@ -36,7 +36,7 @@ strata backtest example --start 2020-01-01
 ```
 
 The report shows return, Sharpe ratio and drawdown by year, with the Sharpe ratio repeated at twice
-the trading costs.
+the trading costs. The result is saved. See [Backtesting](backtesting.md).
 
 ## Start paper trading
 
@@ -59,8 +59,8 @@ strata resume minute
 ## Open the dashboard
 
 The daemon serves the dashboard at <http://127.0.0.1:8788>. The overview compares all deployments.
-Select one to see its equity, drawdown, positions and activity. If the deployment has been
-backtested, the *Performance* section can switch between backtest and paper results.
+Select one to see its equity, drawdown, positions and activity. The *Backtests* page compares saved
+backtests.
 
 To change the port or disable the dashboard, edit [`config.toml`](configuration.md#ui).
 

@@ -12,6 +12,7 @@ trading and live trading.
 - Exchange-calendar scheduling, including holidays, half days and daylight saving time
 - Backtests that replay the live schedule, reported at 1x and 2x costs
 - Paper and live trading through Alpaca, or a built-in simulated broker
+- Backtests of any `.strata` file, saved and compared in the dashboard
 - Collection of all input data, within a configurable storage limit
 - Scheduled retraining on that data by a command of your own, with versions and rollback
 - Exposure, position and drawdown limits, enforced before orders are sent

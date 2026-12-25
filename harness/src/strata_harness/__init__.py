@@ -6,11 +6,13 @@ from .data import Bars, Market, Parquet, Source, Synthetic
 from .engine import Engine, Limits
 from .feeds import Connection, Feed, FeedError, Pipes
 from .model import Context, Model, NoNewModel
+from .research import save_backtest, simulate
 from .schedule import Calendar, Schedule, daily, intraday, monthly, weekly
 
 __all__ = [
     "Account", "Bars", "Broker", "Calendar", "Connection", "Context",
     "Costs", "Engine", "Feed", "FeedError", "Fill", "Limits", "Market", "Model", "NoNewModel",
     "Order", "OrderRejected", "Parquet", "Pipes", "Result", "Schedule", "SimBroker", "Source",
-    "Synthetic", "backtest", "daily", "intraday", "monthly", "weekly",
+    "Synthetic", "backtest", "daily", "intraday", "monthly",
+    "save_backtest", "simulate", "weekly",
 ]  # fmt: skip

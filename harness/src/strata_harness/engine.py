@@ -10,6 +10,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
+import numpy as np
 import pandas as pd
 
 from .broker import Account, Broker, Order, OrderRejected
@@ -48,12 +49,14 @@ class Limits:
 
 def clean_targets(targets: Targets, prices: pd.Series) -> pd.Series:
     """A finite weight for every symbol, or an error saying what is wrong."""
-    raw = pd.Series(targets, dtype=float)
+    named = list(targets.items())
+    index = pd.Index([symbol for symbol, _ in named], dtype=object)
+    raw = pd.Series([weight for _, weight in named], index=index, dtype=float)
     if unknown := sorted(set(raw.index) - set(prices.index)):
         raise ValueError(f"targets for symbols this deployment does not trade: {unknown}")
-    if bad := [s for s, w in raw.items() if not math.isfinite(w)]:
+    if bad := list(raw.index[~np.isfinite(raw.to_numpy())]):
         raise ValueError(f"targets are not finite for {bad}")
-    if unpriced := [s for s, w in raw.items() if w and not math.isfinite(prices[s])]:
+    if unpriced := list(raw.index[(raw != 0) & ~np.isfinite(prices.reindex(raw.index))]):
         raise ValueError(f"no price for {unpriced}")
     return raw.reindex(prices.index).fillna(0.0)
 
@@ -63,8 +66,11 @@ def plan_orders(
 ) -> list[tuple[str, float]]:
     """The trades that take the account to its target weights, sells first."""
     trades = []
-    for symbol, weight in weights.items():
-        held, price = account.positions.get(symbol, 0.0), prices[symbol]
+    priced = zip(
+        weights.index, weights.tolist(), prices.reindex(weights.index).tolist(), strict=True
+    )
+    for symbol, weight, price in priced:
+        held = account.positions.get(symbol, 0.0)
         want = weight * account.equity / price if weight else 0.0
         if not broker.fractional:
             want = float(math.trunc(want))
@@ -359,8 +365,9 @@ class Engine:
         prefix = f"{self.key.replace('@', '-')}-{at:%Y%m%dT%H%M%S}"
         trades = plan_orders(weights, prices, account, self.broker, self.limits)
         refused = 0
+        sized = prices.to_dict()
         for symbol, qty in trades:
-            order = Order(f"{prefix}-{symbol}", at, symbol, qty, float(prices[symbol]))
+            order = Order(f"{prefix}-{symbol}", at, symbol, qty, sized[symbol])
             try:
                 self.broker.submit(order)
                 self.store.add_order(self.key, order, "submitted")
