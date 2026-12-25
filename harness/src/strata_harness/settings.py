@@ -12,8 +12,8 @@ from .archive import read_size
 from .errors import ConfigError
 from .places import SETTINGS, layers
 
-DEFAULTS = {"calendar", "cash", "grace", "record", "data", "broker", "costs", "limits"}
-TABLES = {"data", "broker", "costs", "limits"}
+DEFAULTS = {"calendar", "cash", "grace", "record", "data", "broker", "costs", "limits", "execution"}
+TABLES = {"data", "broker", "costs", "limits", "execution"}
 UI = {
     "enabled": True,
     "port": 8788,

@@ -61,6 +61,11 @@ class Calendar:
         i = self._hours["open"].searchsorted(time, side="right") - 1
         return self._hours["close"].iat[max(i, 0)]
 
+    def hours_at(self, time: pd.Timestamp) -> tuple[pd.Timestamp, pd.Timestamp]:
+        """The session in progress, or the latest one."""
+        i = max(self._hours["open"].searchsorted(time, side="right") - 1, 0)
+        return self._hours["open"].iat[i], self._hours["close"].iat[i]
+
     def index_of(self, time: pd.Timestamp) -> int:
         """The number of the session in progress, or of the latest one."""
         return int(self._hours["open"].searchsorted(time, side="right")) - 1

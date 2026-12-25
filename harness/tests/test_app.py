@@ -157,11 +157,20 @@ def test_daemon_backs_off_only_when_data_is_late():
         when=daily(at="close+5m"),
         model=SimpleNamespace(refit=None),
         market=SimpleNamespace(cal=Calendar()),
+        executor=SimpleNamespace(next=None, watching=lambda now: False),
     )
     engine.store.set("t@paper", "cursor", "2024-06-03T19:00:00+00:00")  # one event is due
     assert daemon._pause(engine, now, caught_up=True, failures=0) == 0
     assert daemon._pause(engine, now, caught_up=False, failures=0) == daemon.RETRY
     assert daemon._pause(engine, now, caught_up=True, failures=9) == daemon.HEARTBEAT
+    engine.store.set("t@paper", "cursor", now.isoformat())
+    assert daemon._pause(engine, now, caught_up=True, failures=0) == daemon.HEARTBEAT
+    engine.executor.watching = lambda now: True  # an open order may be filled any moment
+    assert daemon._pause(engine, now, caught_up=True, failures=0) == pytest.approx(
+        daemon.RETRY, 0.1
+    )
+    engine.executor.next = now + pd.Timedelta("3s")
+    assert daemon._pause(engine, now, caught_up=True, failures=0) == pytest.approx(3, abs=0.1)
 
 
 def test_web_api_is_local_and_read_only(ws):

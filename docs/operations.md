@@ -58,12 +58,13 @@ strata up -d
 | `strata halt NAME` | Stops trading in one deployment and cancels its open orders |
 | `strata down` | Stops the daemon. Submitted orders remain with the broker |
 
-Neither command closes positions. To close them, halt the deployment and use the broker's interface.
+Neither command closes positions. To close them, use
+[`strata flatten`](execution.md#cancel-orders-and-close-positions).
 
 ## Execution guarantees
 
 - Each decision runs at most once. A decision interrupted by a crash is marked `interrupted` and is
-  not repeated.
+  not repeated. If some of its orders were still to be sent, they are, within `grace`.
 - Decisions missed during downtime are skipped. Of the missed refits, only the latest runs.
 - A decision waits for its latest bar. If the bar does not arrive within `grace`, the decision fails.
 - Errors are isolated. A failure in one deployment does not affect the others.
@@ -98,7 +99,7 @@ ssh -L 8788:127.0.0.1:8788 server
 | `missed` | The daemon was not running in time, or no fitted model was available |
 | `failed` | The model raised an error, or its data did not arrive |
 | `rejected` | The weights exceeded a limit |
-| `interrupted` | The process stopped during the decision. Check the broker for submitted orders |
+| `interrupted` | The process stopped during the decision. `strata orders` shows what was sent |
 | `halted` | The deployment is halted. Run `strata resume NAME` to continue |
 | `skipped` | Superseded by a later refit |
 

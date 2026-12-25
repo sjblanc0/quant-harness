@@ -11,7 +11,7 @@ from urllib.parse import parse_qs, urlsplit
 import pandas as pd
 
 from ..config import ConfigError, Deployment, Workspace
-from ..report import PERIODS, breakdown, daily_returns, metrics
+from ..report import PERIODS, breakdown, daily_returns, metrics, shortfall
 from ..runs import Runs
 from ..store import Store
 
@@ -79,6 +79,7 @@ def detail(ws: Workspace, name: str) -> dict:
             "start": str(equity.index[0]),
             "end": str(equity.index[-1]),
         }
+    orders = store.rows("orders", d.key, 60)
     if tested := ws.runs().newest(d.name):
         series["backtest"] = _series(ws.runs(), tested) | {"id": tested["id"]}
     return {
@@ -87,7 +88,8 @@ def detail(ws: Workspace, name: str) -> dict:
         "targets": store.get(d.key, "targets", {}),
         "positions": store.get(d.key, "positions", {}),
         "events": store.rows("events", d.key, 60),
-        "orders": store.rows("orders", d.key, 60),
+        "orders": orders,
+        "shortfall": shortfall(orders),
         "fills": store.rows("fills", d.key, 60),
     }
 

@@ -23,6 +23,7 @@ from .broker import Broker, Costs, SimBroker
 from .data import Market, Parquet, StaleData, Synthetic
 from .engine import Engine, Limits
 from .errors import ConfigError
+from .execution import Execution
 from .exported import SUFFIX, Exported, Versions
 from .feeds import IRREGULAR, Connection, FeedError, Pipes, misfits
 from .model import Model
@@ -77,6 +78,7 @@ class Deployment:
     broker: dict = field(default_factory=lambda: {"use": "sim"})
     costs: dict = field(default_factory=dict)
     limits: dict = field(default_factory=dict)
+    execution: dict = field(default_factory=dict)  # how orders are placed
     tables: dict = field(default_factory=dict)
     refit: dict = field(default_factory=dict)  # keep, and optionally use: a trainer
     warm_up: str | None = None  # how long to run over the past first, for a model that remembers
@@ -113,6 +115,7 @@ class Deployment:
             raise ConfigError(f"{path}: name may only use letters, digits, '-' and '_'")
         if self.feeds and not exported:
             raise ConfigError(f"{path}: [feeds] are for {SUFFIX} models; others use [data]")
+        Execution.read(self.execution)
         if self.mode not in MODES:
             raise ConfigError(f"{path}: mode must be 'paper' or 'live'")
         try:
@@ -300,7 +303,7 @@ class Deployment:
         use, live = options.pop("use", "sim"), self.mode == "live"
         if use == "sim":
             costs = _make(Costs, self.costs, "costs")
-            build = partial(SimBroker, self.symbols, self.cash, now, costs)
+            build = partial(SimBroker, self.symbols, self.cash, now, costs, cal=self.cal)
         elif use == "alpaca":
             from .alpaca import AlpacaBroker
 
@@ -325,6 +328,7 @@ class Deployment:
         engine = Engine(
             self.key, model, market, broker, store, self.build_limits(), self.grace,
             keep=self.refit.get("keep", 5), record=self.record,
+            execution=self.build_execution(),
         )  # fmt: skip
         if store.get(self.key, "cursor") is None:
             if self.warm_up:
@@ -345,6 +349,7 @@ class Deployment:
             return remember(
                 model, self.build_market(model.window), fitted, now, self.warm_up, cash=self.cash,
                 costs=_make(Costs, self.costs, "costs"), limits=self.build_limits(),
+                execution=self.build_execution(),
             )  # fmt: skip
         except (OSError, ValueError, StaleData) as problem:
             raise ConfigError(f"{self.name}: cannot warm up: {problem}") from problem
@@ -367,6 +372,9 @@ class Deployment:
 
     def build_limits(self) -> Limits:
         return _make(Limits, self.limits, "limits")
+
+    def build_execution(self) -> Execution:
+        return Execution.read(self.execution)
 
     def _paths(self, options: dict) -> dict:
         """A relative path means relative to the workspace."""

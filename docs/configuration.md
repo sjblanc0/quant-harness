@@ -112,6 +112,7 @@ Values for deployments that do not set their own.
 | `[defaults.broker]` | See [`[broker]`](#broker) |
 | `[defaults.costs]` | See [`[costs]`](#costs) |
 | `[defaults.limits]` | See [`[limits]`](#limits). A deployment can override them |
+| `[defaults.execution]` | See [`[execution]`](#execution) |
 
 Other deployment settings cannot be set here. In particular, `mode` must be set in each deployment, so
 that live trading is always enabled individually.
@@ -245,6 +246,11 @@ Costs of backtests and the simulated broker.
 | `min_order` | `1.0` | Minimum order value. Smaller orders are skipped |
 
 A decision that exceeds `max_gross` or `max_weight` is rejected as a whole.
+
+### `[execution]`
+
+Sets how orders are placed. `use` is `"market"` (default), `"limit"`, `"open"`, `"close"` or `"slices"`. See
+[Order execution](execution.md) for the settings of each style.
 
 ### `[refit]`
 

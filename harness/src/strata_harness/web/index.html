@@ -310,7 +310,7 @@ function holdings() {
 function activity() {
   const views = {
     events: [[["Time", "l"], ["Event", "l"], ["Result", "l"], ["Detail", "l"]], e => [td(time(e.at), "l"), td(e.kind, "l"), td(e.status, "l " + (["failed", "rejected", "missed", "interrupted", "halted"].includes(e.status) ? "bad" : "")), td(e.detail, "l wrap")]],
-    orders: [[["Time", "l"], ["Symbol", "l"], "Shares", "Sized at", ["Status", "l"]], o => [td(time(o.at), "l"), td(o.symbol, "l"), td(qty(o.qty)), td(num(o.price)), td([o.status, o.detail].filter(Boolean).join(": "), "l" + (o.status === "rejected" ? " bad" : ""))]],
+    orders: [[["Time", "l"], ["Symbol", "l"], ["Kind", "l"], "Shares", "Decided at", "Filled at", "Shortfall, bps", ["Status", "l"]], o => [td(time(o.at), "l"), td(o.symbol, "l"), td(o.kind ?? "market", "l"), td(qty(o.qty)), td(num(o.price)), td(num(o.filled_price)), td(o.shortfall == null ? "–" : o.shortfall.toFixed(1)), td([o.status, o.detail].filter(Boolean).join(": "), "l" + (o.status === "rejected" ? " bad" : ""))]],
     fills: [[["Time", "l"], ["Symbol", "l"], "Shares", "Price", "Cost"], f => [td(time(f.at), "l"), td(f.symbol, "l"), td(qty(f.qty)), td(num(f.price)), td(num(f.cost))]],
   }, [heads, row] = views[state.log] ?? views.events, rows = data[state.log] ?? [];
   return card("Activity", segmented(Object.keys(views).map(k => [k, k[0].toUpperCase() + k.slice(1)]), state.log, log => set({log})), rows.length ? table(heads, rows.map(row)) : el("p", {className: "note", textContent: `No ${state.log} yet.`}));

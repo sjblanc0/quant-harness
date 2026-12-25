@@ -15,6 +15,7 @@ from .broker import Costs
 from .config import Workspace
 from .data import FIELDS, Market
 from .engine import Limits
+from .execution import Execution
 from .exported import SUFFIX, Exported, _strata
 from .feeds import IRREGULAR, Connection, FeedError, Pipes
 from .model import Context, NoNewModel
@@ -75,6 +76,7 @@ def simulate(
     cash: float = 100_000.0,
     costs: Costs | None = None,
     limits: Limits | None = None,
+    execution: Mapping[str, Any] | None = None,
     warm_up: str | None = None,
     stress: tuple[float, ...] = (2.0,),
     progress: Callable[[float], None] | None = None,
@@ -88,6 +90,7 @@ def simulate(
     ``data`` has a DataFrame for each pipe, with the columns time, symbol and the fields, and
     known_at for irregular pipes. A feed works too. Orders fill at the opens of ``prices``, a
     DataFrame with open and close. By default that is the data of a pipe with both.
+    ``execution`` has the settings of [execution], such as ``{"use": "close"}``.
     """
     models = [_model(m) for m in (model if isinstance(model, (list, tuple)) else [model])]
     cal = get_calendar(calendar)
@@ -114,6 +117,7 @@ def simulate(
     return backtest(
         runner, market, start, end, cash, costs, limits or Limits(max_gross=float("inf")),
         stress=stress, warm_up=warm_up, progress=progress,
+        execution=Execution.read(dict(execution or {})),
     )  # fmt: skip
 
 

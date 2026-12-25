@@ -96,6 +96,7 @@ List installed models.
 | `--by PERIOD` | `year` | Breakdown by `year`, `quarter`, `month` or `week` |
 | `--model FILE` | the deployment's | Another `.strata` file to use |
 | `--collected` | off | Use the [collected data](collected-data.md) instead of the feeds |
+| `--execution STYLE` | the deployment's | Another [style of execution](execution.md), with its default settings |
 | `--note TEXT` | none | Remark saved with the result |
 
 ### `strata backtests [NAME]`
@@ -119,6 +120,19 @@ Stop the daemon after it finishes the current operation. Positions are not close
 ### `strata tick [NAME...]`
 
 Run all due events and exit. Use this with cron as an alternative to the daemon. Accepts `--live`.
+
+### `strata orders NAME`
+
+Show the latest orders with their fills and the [shortfall](execution.md#results). `-n` sets how many, 20 by default.
+
+### `strata cancel NAME`
+
+Cancel the open orders of a deployment. It continues with its next decision.
+
+### `strata flatten NAME`
+
+Halt a deployment and [close all positions](execution.md#cancel-orders-and-close-positions) in its account at market.
+Asks for confirmation unless `--yes` is given.
 
 ### `strata halt NAME`
 

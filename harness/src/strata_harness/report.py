@@ -57,3 +57,19 @@ def breakdown(returns: pd.Series, by: str, per_year: int = 252) -> list[dict]:
         return []
     groups = returns.groupby(np.asarray(PERIODS[by](returns.index)))
     return [{"period": period, **metrics(r, per_year)} for period, r in groups]
+
+
+def shortfall(orders: list[dict]) -> float | None:
+    """How much worse orders filled than at the prices of their decisions, in basis points.
+
+    Adds ``shortfall`` to each order, and returns the average, weighted by value.
+    """
+    lost = traded = 0.0
+    for o in orders:
+        o["shortfall"] = None
+        if o["filled"] and o["filled_price"] and o["price"]:
+            value = o["filled"] * o["price"]
+            loss = o["filled"] * o["filled_price"] - value
+            o["shortfall"] = loss / abs(value) * 1e4
+            lost, traded = lost + loss, traded + abs(value)
+    return lost / traded * 1e4 if traded else None

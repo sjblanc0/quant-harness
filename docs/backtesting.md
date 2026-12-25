@@ -32,8 +32,9 @@ The page of a deployment shows its latest backtest next to its paper or live res
 
 ## How it works
 
-- Orders are filled at the open of the next bar of `[data]`, at the cost set in
-  [`[costs]`](configuration.md#costs). Market impact is not modeled.
+- Orders are filled at the open of the next bar of `[data]`, or as set by the
+  [style of execution](execution.md#backtests), at the cost set in [`[costs]`](configuration.md#costs). Market impact
+  is not modeled.
 - A decision sees only data that was known at that time.
 - Models are used as they would have been. With [versioned directories](deploying-models.md#versioned-directories) or
   a [training command](refitting.md#backtests), each day uses the newest version trained before it. A single file is
@@ -95,7 +96,7 @@ save_backtest(result, "day-1", note="7 bps")  # show it in the dashboard
 | `model` | A model, the path of one, or a list of them |
 | `data` | For each pipe, a DataFrame with the columns described in [Custom feeds](custom-feeds.md#fetchsymbols-start-end), or a feed |
 | `prices` | Bars with `open` and `close` to fill orders at. Default: the data of a pipe with these fields |
-| `calendar`, `cash`, `costs`, `limits`, `warm_up` | As in a deployment. There are no limits by default |
+| `calendar`, `cash`, `costs`, `limits`, `execution`, `warm_up` | As in a deployment. There are no limits by default |
 | `stress` | Multiples of the costs to repeat the backtest with. Default: `(2.0,)` |
 
 | Result | Description |

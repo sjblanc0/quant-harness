@@ -28,7 +28,7 @@ from .collector import wanted
 from .config import ConfigError, Deployment, Workspace, _is_class, _make, newest
 from .exported import SUFFIX, _strata
 from .model import NoNewModel
-from .report import breakdown, metrics
+from .report import breakdown, metrics, shortfall
 from .templates import FILES, SETTINGS
 
 app = typer.Typer(
@@ -145,6 +145,9 @@ def backtest(
     collected: Annotated[
         bool, typer.Option("--collected", help="Use the collected data instead of the feeds.")
     ] = False,
+    execution: Annotated[
+        str | None, typer.Option(help="A style to use instead of the deployment's, by name.")
+    ] = None,
     note: Annotated[str, typer.Option(help="A remark to save with it.")] = "",
     workspace: Root = None,
 ) -> None:
@@ -152,6 +155,8 @@ def backtest(
     ws = _open(workspace)
     d = ws.deployment(name)
     d.collected = collected
+    if execution:
+        d.execution = {"use": execution}
     if model:
         if _is_class(d.model):
             raise ConfigError(f"--model is for {SUFFIX} models")
@@ -166,13 +171,15 @@ def backtest(
         result = run_backtest(
             built, d.build_market(built.window), start, end, d.cash,
             _make(Costs, d.costs, "costs"), d.build_limits(), warm_up=d.warm_up,
+            execution=d.build_execution(),
             progress=lambda x: bar.update(task, completed=x),
         )  # fmt: skip
     per_year = d.cal.per_year
     double = metrics(result.stressed[2.0], per_year)
     settings = {
         "data": d.data, "feeds": d.feeds, "costs": d.costs, "limits": d.limits, "refit": d.refit,
-        "params": d.params, "cash": d.cash, "warm_up": d.warm_up, "collected": collected,
+        "execution": d.execution, "params": d.params, "cash": d.cash, "warm_up": d.warm_up,
+        "collected": collected,
     }  # fmt: skip
     about = {
         "model": str(model) if model else d.model, "symbols": len(d.symbols),
@@ -332,6 +339,37 @@ def log(
     for e in reversed(ws.store().rows("events", d.key, n)):
         table.add_row(_when(e["at"], d.cal.tz), e["kind"], e["status"], e["detail"])
     out.print(table)
+
+
+@app.command()
+def orders(
+    name: str,
+    n: Annotated[int, typer.Option("-n", help="How many.")] = 20,
+    workspace: Root = None,
+) -> None:
+    """Show the latest orders, and how their fills compare with the prices at the decision."""
+    ws = _open(workspace)
+    d = ws.deployment(name, anyhow=True)
+    found = ws.store().rows("orders", d.key, n)
+    average = shortfall(found)
+    table = Table(box=SIMPLE_HEAD, padding=(0, 1), pad_edge=False)
+    for column in ("Time", "Symbol", "Kind"):
+        table.add_column(column, no_wrap=True)
+    for column in ("Shares", "Decided at", "Filled at", "Shortfall"):
+        table.add_column(column, justify="right")
+    table.add_column("Status")
+    for o in reversed(found):
+        lost = "–" if o["shortfall"] is None else f"{o['shortfall']:+.1f}"
+        table.add_row(
+            _when(o["at"], d.cal.tz), o["symbol"], o["kind"] or "market", f"{o['qty']:,.6g}",
+            _num(o["price"]), _num(o["filled_price"]), lost,
+            escape(": ".join(filter(None, (o["status"], o["detail"])))),
+        )  # fmt: skip
+    if not found:
+        return out.print("No orders yet.")
+    out.print(table)
+    if average is not None:
+        out.print(f"Average shortfall: {average:+.1f} basis points")
 
 
 @app.command()
@@ -634,6 +672,41 @@ def halt(name: str, reason: str = "halted by hand", workspace: Root = None) -> N
     ws = _open(workspace)
     ws.store().set(ws.deployment(name, anyhow=True).key, "halted", reason)
     out.print(f"{name} is halted. A running daemon cancels its open orders within a minute.")
+
+
+@app.command()
+def cancel(name: str, workspace: Root = None) -> None:
+    """Cancel the open orders of a deployment. It trades again at its next decision."""
+    ws = _open(workspace)
+    later = daemon.command(ws, ws.deployment(name), "cancel")
+    out.print(
+        f"The daemon cancels the open orders of {name} now; see `strata log {name}`."
+        if later
+        else f"Cancelled the open orders of {name}."
+    )
+
+
+@app.command()
+def flatten(
+    name: str,
+    yes: Annotated[bool, typer.Option("--yes", "-y", help="Do not ask.")] = False,
+    workspace: Root = None,
+) -> None:
+    """Close all positions of a deployment at market, and halt it."""
+    ws = _open(workspace)
+    d, store = ws.deployment(name), ws.store()
+    if store.get(d.key, "broker") is None:
+        raise ConfigError(f"{name} has not started yet: there is nothing to close")
+    held = {s: q for s, q in store.get(d.key, "positions", {}).items() if q}
+    money = "with REAL MONEY" if d.mode == "live" else "on paper"
+    out.print(f"{name} trades {money} and last held {len(held)} positions:", soft_wrap=True)
+    out.print(", ".join(f"{s} {q:,.6g}" for s, q in held.items()) or "none", soft_wrap=True)
+    if not yes:
+        typer.confirm("Halt it and close everything in its account?", abort=True)
+    store.set(d.key, "halted", "flattened by hand")
+    later = daemon.command(ws, d, "flatten")
+    out.print("The daemon sends the orders now." if later else "The orders are sent.")
+    out.print(f"See `strata orders {name}`. It stays halted until `strata resume {name}`.")
 
 
 @app.command()

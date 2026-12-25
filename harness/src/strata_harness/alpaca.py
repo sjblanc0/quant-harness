@@ -13,12 +13,14 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
+from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal
 from typing import Any
 
 import pandas as pd
 
-from .broker import Account, Activity, Fill, Order, OrderRejected
+from .broker import Account, Activity, Fill, Order, OrderRejected, OrderState
 from .data import FIELDS
+from .schedule import Calendar
 from .schedule import calendar as get_calendar
 
 DATA_URL = "https://data.alpaca.markets"
@@ -172,12 +174,13 @@ class AlpacaQuotes:
 
 
 class AlpacaBroker:
-    """Market day orders. Anything sent after the close waits for the next open.
+    """Orders for the regular session. Anything sent after the close waits for the next open.
 
     A deployment uses the whole account, so give each one its own.
     """
 
     can_flip = False
+    fractional_shorts = False
 
     def __init__(self, live: bool = False, fractional: bool = False, url: str | None = None):
         self.live, self.fractional = live, fractional
@@ -187,6 +190,48 @@ class AlpacaBroker:
         latest = self._activities(direction="desc", page_size=1)
         self.seen = latest[0]["id"] if latest else None  # fills up to here are not ours
         self.reading: tuple[pd.Timestamp | None, float | None] = None, None
+
+    @property
+    def kinds(self) -> tuple[str, ...]:
+        """Auctions do not take fractions of a share."""
+        return ("market", "limit") if self.fractional else ("market", "limit", "open", "close")
+
+    def hold(self, kind: str, at: pd.Timestamp, cal: Calendar) -> pd.Timestamp:
+        """Alpaca refuses orders for an auction from shortly before it until 7 pm in New York."""
+        local = at.tz_convert("America/New_York")
+        begins = local.normalize() + pd.Timedelta("9h28min")
+        if kind == "close":
+            begins = local.normalize() + pd.Timedelta("15h50min")
+            hours = cal.between(at, at)
+            if len(hours):  # earlier on half days
+                begins = min(begins, hours["close"].iloc[0] - pd.Timedelta("10min"))
+        again = pd.Timestamp(f"{local.date()} 19:01", tz="America/New_York")
+        # A minute to spare on both sides, since clocks differ.
+        return again.tz_convert("UTC") if begins - pd.Timedelta("1min") <= at < again else at
+
+    def orders(self, ids: list[str], since: pd.Timestamp) -> dict[str, OrderState]:
+        wanted, found, seen = set(ids), {}, set()
+        after = since - pd.Timedelta("1min")
+        while wanted - set(found):
+            page = self.call(
+                "GET", "/v2/orders", status="all", direction="asc", limit=500,
+                after=after.isoformat(),
+            )  # fmt: skip
+            new = [o for o in page if o["id"] not in seen]
+            seen |= {o["id"] for o in new}
+            found |= {o["client_order_id"]: _state(o) for o in new}
+            if len(page) < 500 or not new:
+                break
+            after = pd.Timestamp(page[-1]["submitted_at"]) - pd.Timedelta("1ms")
+        for id in wanted - set(found):  # one that was just sent may be missing from the list
+            try:
+                order = self.call("GET", "/v2/orders:by_client_order_id", client_order_id=id)
+            except AlpacaError as problem:
+                if problem.status != 404:
+                    raise
+            else:
+                found[id] = _state(order)
+        return {id: found[id] for id in ids if id in found}
 
     def _activities(self, **query) -> list[dict]:
         return self.call("GET", "/v2/account/activities/FILL", **query)
@@ -221,10 +266,12 @@ class AlpacaBroker:
             "symbol": order.symbol,
             "qty": f"{abs(order.qty):.9f}".rstrip("0").rstrip("."),
             "side": "buy" if order.qty > 0 else "sell",
-            "type": "market",
-            "time_in_force": "day",
+            "type": "limit" if order.kind == "limit" else "market",
+            "time_in_force": {"open": "opg", "close": "cls"}.get(order.kind, "day"),
             "client_order_id": order.id,
         }
+        if order.kind == "limit":
+            body["limit_price"] = _tick(order.limit, up=order.qty < 0)
         try:
             self.call("POST", "/v2/orders", body)
         except AlpacaError as problem:
@@ -244,3 +291,22 @@ class AlpacaBroker:
         if state["account"] != self.id:
             raise RuntimeError(f"keys are for {self.id}, but the history is {state['account']}")
         self.seen = state["seen"]
+
+
+ENDED = {"filled", "canceled", "expired", "rejected", "replaced", "done_for_day"}
+
+
+def _state(order: dict) -> OrderState:
+    """What Alpaca says about an order."""
+    sign = 1 if order["side"] == "buy" else -1
+    filled, price = float(order.get("filled_qty") or 0), order.get("filled_avg_price")
+    status = order["status"]
+    detail = status if status in ENDED - {"filled"} else ""
+    return OrderState(status not in ENDED, sign * filled, float(price) if price else None, detail)
+
+
+def _tick(price: float, up: bool) -> str:
+    """Whole cents, or hundredths of one below a dollar, and never worse than asked for."""
+    step = Decimal("0.01") if price >= 1 else Decimal("0.0001")
+    exact = Decimal(str(round(price, 8)))
+    return str(exact.quantize(step, ROUND_CEILING if up else ROUND_FLOOR))

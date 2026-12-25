@@ -11,6 +11,7 @@ import pandas as pd
 from .broker import Costs, SimBroker
 from .data import Market
 from .engine import Engine, Limits
+from .execution import Execution
 from .model import Model
 from .report import daily_returns, metrics
 from .store import Ledger
@@ -53,6 +54,7 @@ def backtest(
     stress: tuple[float, ...] = (2.0,),
     progress: Callable[[float], None] | None = None,
     warm_up: str | None = None,
+    execution: Execution | None = None,
 ) -> Result:
     """Run the model's own schedule over history, refits included.
 
@@ -76,14 +78,18 @@ def backtest(
 
     def run(scale: float, done: int) -> tuple[Ledger, Engine]:
         store = Ledger()
-        broker = SimBroker(market.symbols, cash, begin, costs.scaled(scale), fractional)
-        engine = _Replay(KEY, model, market, broker, store, limits, strict=True)
+        broker = SimBroker(market.symbols, cash, begin, costs.scaled(scale), fractional, cal)
+        engine = _Replay(
+            KEY, model, market, broker, store, limits, strict=True, execution=execution
+        )
         engine.fits = fits
         store.add_equity(KEY, [(begin, cash)])
         if model.refit:
             engine.step("fit", begin)
         if warm_up:
-            state = _remember(model, market, engine.fitted, earlier, begin, cash, costs, limits)
+            state = _remember(
+                model, market, engine.fitted, earlier, begin, cash, costs, limits, execution
+            )
             store.set(KEY, "model", state)
 
         def tell(share: float) -> None:
@@ -113,11 +119,11 @@ def remember(
     return _remember(model, market, fitted, earlier, now, **settings)
 
 
-def _remember(model, market, fitted, start, end, cash, costs, limits) -> dict:
+def _remember(model, market, fitted, start, end, cash, costs, limits, execution=None) -> dict:
     """Let a model decide from ``start`` to ``end`` with a portfolio of its own."""
     store = Ledger()
-    broker = SimBroker(market.symbols, cash, start, costs)
-    engine = _Replay(KEY, model, market, broker, store, limits, strict=True)
+    broker = SimBroker(market.symbols, cash, start, costs, cal=market.cal)
+    engine = _Replay(KEY, model, market, broker, store, limits, strict=True, execution=execution)
     engine.fitted, engine.refits = fitted, False
     closes = market.cal.between(start, end)["close"]
     engine.replay(closes[(closes > start) & (closes < end)], start)
@@ -135,6 +141,8 @@ def _tables(store: Ledger) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
         "symbol": [symbol for _, targets in store.targets for symbol in targets],
         "weight": [weight for _, targets in store.targets for weight in targets.values()],
     })  # fmt: skip
+    for table in (trades, weights):  # without any rows, pandas could not tell
+        table["time"] = pd.to_datetime(table["time"], utc=True)
     events = pd.DataFrame(store.events, columns=["time", "kind", "status", "detail"])
     return trades, weights, events
 
@@ -151,7 +159,14 @@ class _Replay(Engine):
         """Do everything that is due until the last of ``closes``."""
         for i, until in enumerate(closes):
             due = self.events(after, until)
-            while due:
+            while True:
+                planned = self.executor.next
+                if planned and planned <= until and (not due or planned <= due[0][1]):
+                    self.sync(planned)
+                    self.executor.pump(planned)
+                    continue
+                if not due:
+                    break
                 kind, at = due.pop(0)
                 self.sync(at)
                 self.step(kind, at)

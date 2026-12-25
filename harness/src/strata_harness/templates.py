@@ -86,6 +86,9 @@ SETTINGS = """# Settings for everything here. Remove a "#" to set one, then rest
 # max_gross = 1.0
 # max_drawdown = 0.25
 
+[defaults.execution]
+# use = "market"  # or "limit", "open", "close" or "slices"
+
 # Data that the daemon collects from the feeds of .strata models, for training and backtests.
 [storage]
 # collect = true
