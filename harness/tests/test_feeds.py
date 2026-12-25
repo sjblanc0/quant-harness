@@ -150,6 +150,76 @@ def test_the_last_correction_wins_but_not_over_a_newer_value():
     assert seen == [1, 1, 3]
 
 
+def test_reports_are_the_bars_of_an_irregular_pipe():
+    model = strata.build(
+        """
+name = "m"
+decide = "daily at close+5m"
+[pipes.reports]
+fields = ["sales", "time"]
+per = "symbol"
+every = "irregular"
+max_age = "200D"
+if_missing = "blank"
+[pipes.now]
+fields = ["days"]
+per = "market"
+every = "irregular"
+from = "clock"
+[layers]
+year = { type = "rolling_sum", of = "reports.sales", window = 4 }
+growth = { type = "return", of = "reports.sales", bars = 4 }
+all = { type = "formula", of = ["year", "growth", "age"], value = "year + growth + age" }
+book = { type = "weights", of = "all" }
+[layers.age]
+type = "formula"
+of = ["now.days", "reports.time"]
+value = "now.days - reports.time"
+[output]
+weights = "book"
+""",
+        universe=SYMBOLS,
+        through="2024-01-31",
+    )
+    ends = pd.date_range("2022-12-31", periods=6, freq="QE")  # the last one is 2024-03-31
+    rows = pd.concat(
+        pd.DataFrame(
+            {
+                "time": ends,
+                "known_at": (ends + pd.Timedelta("45D")).tz_localize("UTC"),
+                "symbol": symbol,
+                "sales": np.arange(1.0, 7.0) * scale,
+            }
+        )
+        for symbol, scale in (("AAA", 1), ("BBB", 10), ("CCC", 1))
+    )
+    third = rows["time"] == ends[3]
+    corrected = rows[third & (rows["symbol"] == "BBB")].assign(sales=400.0)
+    corrected["known_at"] = pd.Timestamp("2024-06-10", tz="UTC")
+    rows = rows[(rows["symbol"] != "CCC") | (rows["time"] < "2023-10-01")]  # it stopped reporting
+    feed = Table(pd.concat([corrected, rows.sample(frac=1, random_state=1)]), "irregular")
+    pipes = Pipes(json.loads(model.describe()), {"reports": Connection(feed)}, CAL)
+    start, end = pd.Timestamp("2024-05-10 20:05", tz="UTC"), pd.Timestamp("2024-06-12", tz="UTC")
+    pipes.load(start, end)
+    assert feed.asked[0][0] == start - pd.Timedelta("730D")
+
+    def at(now):
+        found = model.layers(pipes.view(now))
+        return [found[name] for name in ("year", "growth", "age")]
+
+    year, growth, age = at(start)  # before the last report was known
+    np.testing.assert_allclose(year, [2 + 3 + 4 + 5, 140, np.nan])
+    np.testing.assert_allclose(growth, [4, 4, np.nan])
+    np.testing.assert_allclose(
+        age[:2], (start - pd.Timestamp("2023-12-31", tz="UTC")).total_seconds() / 86400
+    )
+    year, growth, age = at(pd.Timestamp("2024-06-03 20:05", tz="UTC"))
+    np.testing.assert_allclose(year, [3 + 4 + 5 + 6, 180, np.nan])
+    np.testing.assert_allclose(growth, [2, 2, np.nan])
+    year = at(end)[0]  # BBB corrected an earlier report, and still has just one per quarter
+    np.testing.assert_allclose(year, [18, 30 + 400 + 50 + 60, np.nan])
+
+
 def test_a_late_bar_is_missing_and_never_replaced_by_an_older_one():
     rows = bars()
     last = NOW - pd.Timedelta("5min")

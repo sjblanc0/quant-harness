@@ -55,6 +55,10 @@ Return a DataFrame with these columns. Additional rows and columns are ignored.
 
 Regular feeds can omit `known_at` if bars are available as soon as they end.
 
+Models can also use `time` and `known_at` of an irregular feed as fields. Do not list them in `fields`.
+
+A model can look back over earlier rows of an irregular feed. `start` then includes the history it needs.
+
 To publish a correction in an irregular feed, add a row with the same `time` and a later `known_at`.
 
 ## Connect the feed
