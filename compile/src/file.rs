@@ -82,7 +82,7 @@ impl Model {
         if universe.is_empty() {
             return Err("universe: there are no symbols".to_string().into());
         }
-        let (plan, steps) = graph::check(&recipe, &data)?;
+        let (plan, steps) = graph::check(&recipe, &data, &universe)?;
         let runners = prepare(&steps, &data, universe.len())?;
         Ok(Model { recipe, plan, steps, data, runners, universe, through })
     }

@@ -43,7 +43,7 @@ struct Series<'a> {
     bars: Vec<Vec<usize>>,
 }
 
-/// Symbols that take part, each with its value.
+/// Symbols that are compared, each with its value.
 type BySymbol = [(usize, f64)];
 
 /// A layer's newest values by column, newest first.
@@ -170,11 +170,12 @@ impl Step {
             Takes::Field => usize::MAX, // whole sessions
             _ => rows + self.settings.lookback(),
         };
-        let fields: Vec<Option<Values>> = self
-            .inputs
+        // What it compares by comes after its own inputs.
+        let all: Vec<&Input> = self.inputs.iter().chain(&self.among).chain(&self.by).collect();
+        let fields: Vec<Option<Values>> = all
             .iter()
             .map(|input| match input {
-                Input::Step(_) | Input::Memory(_) => None,
+                Input::Step(_) | Input::Memory(_) | Input::Group(_) => None,
                 Input::Field(pipe, field) => {
                     let s = &series[pipe.as_str()];
                     let values = &s.feed.fields[field];
@@ -186,19 +187,26 @@ impl Step {
                 }
             })
             .collect();
-        let inputs: Vec<&Values> = self
-            .inputs
+        enum Known<'a> {
+            ByBar(&'a Values),
+            Always(&'a [f64]),
+        }
+        let inputs: Vec<Known> = all
             .iter()
             .zip(&fields)
             .map(|(input, field)| match (input, field) {
-                (Input::Step(step), _) => &done[*step],
-                (Input::Memory(name), _) => &memory[name],
-                (_, Some(values)) => values,
+                (Input::Step(step), _) => Known::ByBar(&done[*step]),
+                (Input::Memory(name), _) => Known::ByBar(&memory[name]),
+                (Input::Group(members), _) => Known::Always(members),
+                (_, Some(values)) => Known::ByBar(values),
                 _ => unreachable!("just made"),
             })
             .collect();
         let value = |input: usize, column: usize, bar: usize| -> f64 {
-            let values = inputs[input];
+            let values = match inputs[input] {
+                Known::ByBar(values) => values,
+                Known::Always(values) => return values[column],
+            };
             values[column.min(values.len() - 1)].get(bar).copied().unwrap_or(f64::NAN)
         };
         let first = |column, bar| value(0, column, bar);
@@ -261,16 +269,46 @@ impl Step {
             }
             groups
         };
-        let taking_part = || {
-            (0..active.len()).filter(|s| active[*s]).map(|s| (s, first(s, 0))).collect::<Vec<_>>()
+        let compared = |symbol: usize, bar: usize| -> bool {
+            let chosen = |v: f64| v != 0.0 && !v.is_nan();
+            active[symbol]
+                && (self.among.is_none() || chosen(value(self.inputs.len(), symbol, bar)))
+        };
+        let members = |bar: usize| -> Vec<(usize, f64)> {
+            (0..active.len()).filter(|s| compared(*s, bar)).map(|s| (s, first(s, bar))).collect()
+        };
+        let taking_part = || members(0);
+        // The symbols of a bar that are compared with each other.
+        let groups = |bar: usize| -> Vec<Vec<(usize, f64)>> {
+            if self.by.is_none() {
+                return vec![members(bar)];
+            }
+            let mut groups: Vec<(f64, Vec<(usize, f64)>)> = vec![];
+            for (symbol, v) in members(bar) {
+                let label = value(all.len() - 1, symbol, bar);
+                match groups.iter_mut().find(|(l, _)| *l == label) {
+                    Some((_, group)) => group.push((symbol, v)),
+                    None if label.is_nan() => {}
+                    None => groups.push((label, vec![(symbol, v)])),
+                }
+            }
+            groups.into_iter().map(|(_, group)| group).collect()
         };
         // Layers that compare symbols do so bar by bar.
         let across = |f: &dyn Fn(&BySymbol) -> Vec<f64>| -> Values {
             let mut out = vec![Vec::with_capacity(rows); columns];
             for bar in 0..rows {
-                let here = (0..active.len()).filter(|s| active[*s]).map(|s| (s, first(s, bar)));
-                let found = f(&here.collect::<Vec<_>>());
-                out.iter_mut().zip(found).for_each(|(column, v)| column.push(v));
+                if columns == 1 {
+                    out[0].push(f(&members(bar))[0]);
+                    continue;
+                }
+                out.iter_mut().for_each(|column| column.push(f64::NAN));
+                for group in groups(bar) {
+                    let found = f(&group);
+                    // One number for the whole group, or one for each symbol.
+                    let of = |s: usize| if found.len() == 1 { found[0] } else { found[s] };
+                    group.iter().for_each(|(s, _)| out[*s][bar] = of(*s));
+                }
             }
             out
         };
@@ -405,6 +443,11 @@ impl Step {
             }),
             "market_mean" => market(&|known| mean(known)),
             "market_sum" => market(&|known| known.iter().sum()),
+            "market_max" => market(&|known| known.iter().copied().fold(f64::NAN, f64::max)),
+            "market_min" => market(&|known| known.iter().copied().fold(f64::NAN, f64::min)),
+            "market_count" => {
+                across(&|values| vec![values.iter().filter(|(_, v)| !v.is_nan()).count() as f64])
+            }
             "market_std" => market(&|known| {
                 let middle = mean(known);
                 mean(&known.iter().map(|v| (v - middle).powi(2)).collect::<Vec<_>>()).sqrt()
@@ -449,7 +492,7 @@ impl Step {
                 let here = |c| self.per == Per::Market || active[c];
                 self.network(&model.runners()[&self.name], &of, &here)?
             }
-            "long_short" => self.long_short(&taking_part(), active.len()),
+            "long_short" => self.long_short(&taking_part(), active),
             "keep_top" => {
                 let held = |s: usize| second(s, 0) != 0.0 && !second(s, 0).is_nan();
                 let ranked = best_first(&taking_part());
@@ -470,7 +513,9 @@ impl Step {
                 let budget = if self.inputs.len() == 2 { second(0, 0) } else { 1.0 };
                 self.capped(&taking_part(), columns, budget)
             }
-            "weights" => (0..columns).map(|s| vec![zero_if_missing(first(s, 0))]).collect(),
+            "weights" => (0..columns)
+                .map(|s| vec![if compared(s, 0) { zero_if_missing(first(s, 0)) } else { 0.0 }])
+                .collect(),
             "rebalance" => {
                 let new = |s| zero_if_missing(first(s, 0));
                 let old = |s| zero_if_missing(second(s, 0));
@@ -564,9 +609,9 @@ impl Step {
         out
     }
 
-    fn long_short(&self, scores: &[(usize, f64)], symbols: usize) -> Values {
-        let mut out = vec![vec![f64::NAN]; symbols];
-        scores.iter().for_each(|(symbol, _)| out[*symbol][0] = 0.0);
+    fn long_short(&self, scores: &[(usize, f64)], active: &[bool]) -> Values {
+        let nothing = |here: &bool| vec![if *here { 0.0 } else { f64::NAN }];
+        let mut out: Values = active.iter().map(nothing).collect();
         let mut best: Vec<_> = scores.iter().filter(|(_, score)| !score.is_nan()).collect();
         // Equal scores keep the order of the universe.
         best.sort_by(|a, b| b.1.total_cmp(&a.1));
