@@ -13,6 +13,7 @@ trading and live trading.
 - Backtests that replay the live schedule, reported at 1x and 2x costs
 - Paper and live trading through Alpaca, or a built-in simulated broker
 - Market, limit, auction and sliced orders, with fills compared to the price at the decision
+- Desktop notifications, and an interface for other channels
 - Backtests of any `.strata` file, saved and compared in the dashboard
 - Collection of all input data, within a configurable storage limit
 - Scheduled retraining on that data by a command of your own, with versions and rollback

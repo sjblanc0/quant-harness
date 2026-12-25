@@ -89,13 +89,20 @@ class Store:
             (detail, detail, name, kind, stamp(at)),
         )
 
-    def mark_interrupted(self, name: str) -> None:
-        """Anything still 'started' was cut off by a crash. It is never run twice."""
+    def mark_interrupted(self, name: str) -> list[str]:
+        """Anything still 'started' was cut off by a crash. It is never run twice.
+
+        Returns the kinds of these events.
+        """
+        found = self.db.execute(
+            "SELECT kind FROM events WHERE deployment=? AND status='started'", (name,)
+        ).fetchall()
         self.db.execute(
             "UPDATE events SET status='interrupted', detail='the process stopped mid-event'"
             " WHERE deployment=? AND status='started'",
             (name,),
         )
+        return [row["kind"] for row in found]
 
     # orders, fills, equity --------------------------------------------------------------
     def add_order(self, name: str, order, status: str, detail: str = "") -> None:

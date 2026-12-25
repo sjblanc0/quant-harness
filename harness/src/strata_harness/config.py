@@ -27,6 +27,7 @@ from .execution import Execution
 from .exported import SUFFIX, Exported, Versions
 from .feeds import IRREGULAR, Connection, FeedError, Pipes, misfits
 from .model import Model
+from .notify import Notice, Notifications, silent
 from .runs import Runs
 from .schedule import Calendar, calendar
 from .store import Store
@@ -315,7 +316,9 @@ class Deployment:
             raise ConfigError(f"{self.name}: mode is {self.mode!r} but the broker is not")
         return broker
 
-    def build_engine(self, store: Store, now: pd.Timestamp) -> Engine:
+    def build_engine(
+        self, store: Store, now: pd.Timestamp, tell: Callable[[Notice], None] = silent
+    ) -> Engine:
         """A production engine, resumed from whatever the store remembers."""
         model = self.build_model()
         try:
@@ -328,7 +331,7 @@ class Deployment:
         engine = Engine(
             self.key, model, market, broker, store, self.build_limits(), self.grace,
             keep=self.refit.get("keep", 5), record=self.record,
-            execution=self.build_execution(),
+            execution=self.build_execution(), tell=tell,
         )  # fmt: skip
         if store.get(self.key, "cursor") is None:
             if self.warm_up:
@@ -449,6 +452,10 @@ class Workspace:
     def storage(self) -> dict:
         """The settings of [storage]."""
         return settings.read(self.root)["storage"]
+
+    def notifications(self) -> Notifications:
+        """What tells people about events, as set up in config.toml."""
+        return Notifications(settings.read(self.root)["notify"], self.root)
 
     def archive(self) -> Archive:
         """The data that was collected from feeds."""

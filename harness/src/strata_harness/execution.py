@@ -225,7 +225,13 @@ class Executor:
             except OrderRejected as problem:
                 refused += 1
                 engine.store.add_order(engine.key, order, "rejected", str(problem))
+        if refused:
+            self._tell_refused(refused)
         return len(trades), refused
+
+    def _tell_refused(self, count: int) -> None:
+        name = self.engine.key.partition("@")[0]
+        self.engine.notify("orders", f"{count} orders rejected", f"see: strata orders {name}")
 
     def pump(self, now: pd.Timestamp, act: bool = True) -> tuple[int, int]:
         """Look at the open orders and send what is due. Safe to call at any time.
@@ -245,6 +251,8 @@ class Executor:
                     self._look()
                 w["late"] = True
             sent, refused = self._send(now)
+            if refused:
+                self._tell_refused(refused)
             w["next"] = self._next(now)
         legs = w["legs"].values()
         idle = act and not w["next"] and not any(leg["order"] for leg in legs)
@@ -419,6 +427,7 @@ class Executor:
             names = ", ".join(short[:5]) + (", ..." if len(short) > 5 else "")
             said = f"{len(short)} not completely filled: {names}"
             self.engine.store.amend(self.engine.key, w["kind"], _time(w["at"]), said)
+            self.engine.notify("orders", f"{len(short)} trades not completely filled", names)
 
 
 def _alive(leg: dict) -> bool:

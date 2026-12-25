@@ -55,6 +55,10 @@ To support [styles of execution](execution.md) other than `market`, add these:
 Without `orders`, orders are sent once and not followed. A position then takes two decisions to switch sides if
 `can_flip` is `False`.
 
+## Notifiers
+
+A class with a method `send(notice)`. See [Custom notifiers](notifications.md#custom-notifiers).
+
 ## Tables
 
 A table is an additional dataset for Python models, available as `ctx.table("earnings")`:

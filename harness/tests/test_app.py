@@ -85,7 +85,7 @@ def test_two_deployments_cannot_share_an_account(ws):
         id = "acct"
 
     class FakeDeployment(Deployment):
-        def build_engine(self, store, now):
+        def build_engine(self, store, now, tell):
             return type("E", (), {"broker": Shared})()
 
     pair = [FakeDeployment(n, "m:M", ["A"]) for n in "ab"]

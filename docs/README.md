@@ -10,6 +10,7 @@
 | [Compiling models](compiling-models.md) | Export a trained model to a `.strata` file |
 | [Deploying Strata models](deploying-models.md) | Run a `.strata` file |
 | [Order execution](execution.md) | Limit orders, auctions, slices, and closing positions |
+| [Notifications](notifications.md) | Be told when a deployment needs attention |
 | [Backtesting](backtesting.md) | Test models on history, and compare the results |
 | [Refitting](refitting.md) | Retrain on a schedule, manage versions and roll back |
 | [Collected data](collected-data.md) | Data that the daemon saves for training |

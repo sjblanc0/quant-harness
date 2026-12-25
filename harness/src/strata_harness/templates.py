@@ -97,6 +97,11 @@ SETTINGS = """# Settings for everything here. Remove a "#" to set one, then rest
 # path = "/mnt/disk/strata" # another place for it, and for backtests
 # backtests = 200           # how many to keep
 
+# Tells you when something needs attention. `strata notify` sends a test.
+# [notify.desktop]
+# use = "desktop"           # macOS or Linux; or "module:Name" for one of your own
+# on = ["failed", "halted", "orders", "trouble"]
+
 # The dashboard, which the daemon serves on this computer only.
 [ui]
 # enabled = true
