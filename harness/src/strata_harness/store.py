@@ -210,3 +210,49 @@ class Store:
     def clear(self, name: str) -> None:
         for table in ("events", "orders", "fills", "equity", "fits", "recordings", "state"):
             self.db.execute(f"DELETE FROM {table} WHERE deployment=?", (name,))
+
+
+class Ledger:
+    """The records of one backtest, with as much of `Store` as an engine needs. Nothing is
+    written anywhere: that would take longer than the backtest."""
+
+    def __init__(self):
+        self.events: list[tuple[pd.Timestamp, str, str, str]] = []
+        self.orders: list[tuple] = []
+        self.fills: list = []
+        self.marks: dict[pd.Timestamp, float] = {}
+        self.targets: list[tuple[pd.Timestamp, dict[str, float]]] = []
+        self._done: set[tuple[str, pd.Timestamp]] = set()
+        self._state: dict[str, str] = {}
+        self._now: pd.Timestamp | None = None
+
+    def record(self, name, kind, at, status, detail=""):
+        self._done.add((kind, at))
+        self._now = at
+        if status != "started":
+            self.events.append((at, kind, status, detail))
+
+    def status(self, name, kind, at):
+        return "done" if (kind, at) in self._done else None
+
+    def add_order(self, name, order, status, detail=""):
+        self.orders.append((order, status, detail))
+
+    def add_fills(self, name, fills):
+        self.fills += fills
+
+    def add_equity(self, name, marks):
+        self.marks |= dict(marks)
+
+    def equity(self, name) -> pd.Series:
+        index = pd.DatetimeIndex(list(self.marks), tz="UTC").as_unit("us")
+        return pd.Series(list(self.marks.values()), index=index, dtype=float)
+
+    def get(self, name, key, default=None):
+        return json.loads(self._state[key]) if key in self._state else default
+
+    def set(self, name, key, value):
+        if key == "targets":
+            self.targets.append((self._now, value))
+        else:
+            self._state[key] = json.dumps(value)  # a model may remember only what this can hold

@@ -103,7 +103,8 @@ strata backtest momentum --start 2018-01-01
 strata up -d
 ```
 
-Orders fill at the open of the next bar, in backtests and in simulated paper trading.
+Orders fill at the open of the next bar, in backtests and in simulated paper trading. See
+[Backtesting](backtesting.md).
 
 > [!NOTE]
 > Synthetic prices contain artificial patterns. Use them to test code, not to evaluate a model.

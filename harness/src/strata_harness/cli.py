@@ -25,7 +25,7 @@ from .backtest import backtest as run_backtest
 from .broker import Costs
 from .collector import collect as collect_feed
 from .collector import wanted
-from .config import ConfigError, Deployment, Workspace, _make, newest
+from .config import ConfigError, Deployment, Workspace, _is_class, _make, newest
 from .exported import SUFFIX, _strata
 from .model import NoNewModel
 from .report import breakdown, metrics
@@ -139,27 +139,47 @@ def backtest(
     start: Annotated[str, typer.Option(help="First day.")] = "2015-01-01",
     end: Annotated[str | None, typer.Option(help="Last day; yesterday by default.")] = None,
     by: Annotated[str, typer.Option(help="Breakdown: year, quarter, month or week.")] = "year",
+    model: Annotated[
+        Path | None, typer.Option(help="A .strata file to use instead of the deployment's model.")
+    ] = None,
+    collected: Annotated[
+        bool, typer.Option("--collected", help="Use the collected data instead of the feeds.")
+    ] = False,
+    note: Annotated[str, typer.Option(help="A remark to save with it.")] = "",
     workspace: Root = None,
 ) -> None:
     """Replay history on the model's own schedule, and again at twice the costs."""
     ws = _open(workspace)
     d = ws.deployment(name)
+    d.collected = collected
+    if model:
+        if _is_class(d.model):
+            raise ConfigError(f"--model is for {SUFFIX} models")
+        d.model, d.refit = str(model.absolute()), {}
+        d.symbols = newest(d.model, ws.root).universe
     end = end or str((pd.Timestamp.now() - pd.Timedelta("1D")).date())
-    model = d.build_model()
-    d.check_feeds(model)
+    began = time.monotonic()
+    built = d.build_model()
+    d.check_feeds(built)
     with Progress(console=out, transient=True) as bar:
         task = bar.add_task(f"Backtesting {name}", total=1.0)
         result = run_backtest(
-            model, d.build_market(model.window), start, end, d.cash,
-            _make(Costs, d.costs, "costs"), d.build_limits(),
+            built, d.build_market(built.window), start, end, d.cash,
+            _make(Costs, d.costs, "costs"), d.build_limits(), warm_up=d.warm_up,
             progress=lambda x: bar.update(task, completed=x),
         )  # fmt: skip
     per_year = d.cal.per_year
     double = metrics(result.stressed[2.0], per_year)
-    store, key = ws.store(), f"{name}@backtest"
-    store.clear(key)
-    store.add_equity(key, list(result.equity.items()))
-    store.set(key, "summary", {"sharpe_2x": double["sharpe"], "fills": result.fills})
+    settings = {
+        "data": d.data, "feeds": d.feeds, "costs": d.costs, "limits": d.limits, "refit": d.refit,
+        "params": d.params, "cash": d.cash, "warm_up": d.warm_up, "collected": collected,
+    }  # fmt: skip
+    about = {
+        "model": str(model) if model else d.model, "symbols": len(d.symbols),
+        "settings": {k: v for k, v in settings.items() if v},
+        "seconds": round(time.monotonic() - began, 1),
+    }  # fmt: skip
+    id = ws.runs().save(name, result, about, note)
 
     table = Table(title=f"{name}, {start} to {end}", title_justify="left")
     for column in (by.title(), "Return", "Sharpe", "Sharpe at 2x costs", "Max drawdown", "Days"):
@@ -176,9 +196,31 @@ def backtest(
         if r is rows[-1]:
             table.add_section()
     out.print(table)
-    out.print(f"{result.fills} fills.")
+    out.print(f"{result.fills} fills. Saved as {id}", soft_wrap=True)
     if result.halted:
         out.print(f"[yellow]Trading halted partway: {result.halted}[/]")
+    if (served := daemon.dashboard(ws)) and served.get("url"):
+        out.print(f"{served['url']}/b/{id}", soft_wrap=True)
+
+
+@app.command()
+def backtests(
+    name: Annotated[str | None, typer.Argument(help="Only those of this deployment.")] = None,
+    n: Annotated[int, typer.Option("-n", help="How many.")] = 20,
+    workspace: Root = None,
+) -> None:
+    """List saved backtests, the newest first."""
+    runs = [r for r in _open(workspace).runs().list() if name in (None, r["name"])]
+    table = Table(box=SIMPLE_HEAD, padding=(0, 1), pad_edge=False)
+    for column in ("Backtest", "From", "To", "Return", "Sharpe", "at 2x costs", "Drawdown", "Note"):
+        table.add_column(column, overflow="fold")
+    for r in runs[:n]:
+        m = r["metrics"]
+        table.add_row(
+            r["id"], r["start"], r["end"], _pct(m["total_return"]), _num(m["sharpe"]),
+            _num(m["sharpe_2x"]), _pct(m["max_drawdown"]), escape(r["note"]),
+        )  # fmt: skip
+    out.print(table if runs else "No backtests yet.")
 
 
 @app.command()

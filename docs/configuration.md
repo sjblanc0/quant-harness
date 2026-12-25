@@ -29,14 +29,15 @@ written by the daemon.
 | `strata.db` | Decisions, orders, equity, model versions and the saved values of models |
 | `collected/` | [Data collected from feeds](collected-data.md) |
 | `training/` | Log of the latest [training](refitting.md#strata-models), and its inputs while it runs |
+| `backtests/` | [Saved backtests](backtesting.md#saved-results) |
 | `daemon.log` | Log of a daemon started with `strata up -d` |
 | `daemon.lock` | Prevents two daemons from running for the same location |
 
 The data directory shows what is traded and held. It is readable only by its owner. In the user
 location, this applies to all of `~/.strata`.
 
-To store the user location elsewhere, set `STRATA_HOME` to an absolute path. To move only the collected
-data, such as to a larger disk, set `path` in [`[storage]`](#storage).
+To store the user location elsewhere, set `STRATA_HOME` to an absolute path. To move only collected data
+and backtests, such as to a larger disk, set `path` in [`[storage]`](#storage).
 
 ## `config.toml`
 
@@ -117,14 +118,15 @@ that live trading is always enabled individually.
 
 ### `[storage]`
 
-Controls [collected data](collected-data.md).
+Controls [collected data](collected-data.md) and saved [backtests](backtesting.md#saved-results).
 
 | Key | Default | Description |
 |---|---|---|
 | `collect` | `true` | Whether the daemon collects the data of the feeds |
 | `limit` | `"10GB"` | Maximum space for collected data, in `KB`, `MB`, `GB` or `TB` |
 | `every` | `"session"` | `"session"` to collect after each close, or an interval of at least `"5m"` |
-| `path` | [data directory](#data-directory) | Directory that contains `collected/`. A relative path starts at the directory of `config.toml` |
+| `path` | [data directory](#data-directory) | Directory for `collected/`, `backtests/` and `training/`. A relative path starts at the directory of `config.toml` |
+| `backtests` | `200` | Number of backtests to keep |
 
 ### Precedence
 
@@ -182,6 +184,7 @@ path = "data/sentiment.parquet"
 | `calendar` | `"XNYS"` | Name of an [exchange_calendars](https://github.com/gerrymanoim/exchange_calendars) calendar, or `"24/7"` |
 | `cash` | `100000` | Starting cash of the simulated broker |
 | `grace` | `"10m"` | Maximum delay of a decision. Later decisions are skipped |
+| `warm_up` | none | How long to run a Strata model over the past before its first start, such as `"250D"`. See [Warm-up](backtesting.md#warm-up) |
 | `record` | `200` | Number of decisions of a Strata model kept for `strata replay` |
 
 ### Model
