@@ -204,9 +204,11 @@ If `data` lists several models, their predictions are averaged.
 |---|---|---|
 | `long_short` | Long the top share of symbols and short the bottom | `fraction`, `min_symbols` |
 | `keep_top` | 1 for selected symbols, otherwise 0. Inputs: score, current weights, share that can enter, share that can stay | `min_enter`, `min_stay` |
-| `capped` | Weights proportional to the input, with a maximum. An optional second input sets the total, which is 1 by default | `cap`, `min_symbols` |
+| `capped` | Weights proportional to the input, with a maximum. An optional second input sets the total, which is 1 by default | `cap`, `min_symbols`, `group_cap` |
 | `weights` | The input as weights, with zero for missing values. Negative values are short positions | |
 | `rebalance` | The first input, or the second (current weights) if no weight changes by `least` or more and no position is closed | `least` |
+
+Layers for risk models and optimization are described in [Portfolio construction](#portfolio-construction).
 
 Cross-sectional and portfolio layers also accept `among` and `by`. See [Groups](#groups).
 
@@ -224,6 +226,7 @@ Cross-sectional and portfolio layers also accept `among` and `by`. See [Groups](
 | `state` | Number of the state, counted from 0 |
 | `decay` | Weight of each bar relative to the next |
 | `symbols` | `"together"` passes all symbols to the network at once |
+| `group_cap` | `capped`: largest total weight of the symbols with the same `by` |
 | `min_symbols` | `long_short`: holds nothing below this number of symbols. `residual`: gives no result below it. `capped`: below this number, the cap becomes an equal share |
 | `min_enter`, `min_stay` | Minimum number of symbols that can enter or stay, regardless of the share |
 | `width` | All layers. See [Numeric width](#numeric-width) |
@@ -345,6 +348,128 @@ weights = { type = "weights", of = "net" }
 ```
 
 `r` must cover the time between two decisions, here one day.
+
+## Portfolio construction
+
+These layers turn scores into weights while accounting for how symbols move together. They take their inputs by
+name:
+
+```toml
+[layers]
+returns = { type = "return", of = "bars.close", bars = 1 }
+vol     = { type = "rolling_std", of = "returns", window = 20 }
+var     = { type = "formula", of = "vol", value = "6 * vol * vol" }
+factors = { type = "factors", of = "returns", window = 63, count = 5 }
+score   = { type = "rolling_mean", of = "returns", window = 20 }
+
+[layers.book]
+type = "optimize"
+of.score = "score"
+of.variance = "var"
+of.factors = "factors"
+of.factor_aversion = 0.01
+of.held = "account.weight"
+of.cost = 0.0005
+of.cap = 0.04
+of.short_cap = 0.012
+of.long = 1.0
+of.short = 0.3
+```
+
+A named input is a layer, a field, a group, a value from memory or a number. Because limits such as `cap` and
+`long` are inputs, they can differ by symbol or change with the market: use the name of a layer instead of the
+number.
+
+### Risk models
+
+| Type | Inputs | Result | Settings |
+|---|---|---|---|
+| `covariance` | A list with one series of returns per symbol | Covariance matrix | `window`, `min_bars`, `decay`, `shrink`, `unit` |
+| `factors` | A list with one series of returns per symbol | Loadings on the largest principal components of the standardized returns | `window`, `min_bars`, `count`, `skip` |
+| `loadings` | A list of any values | The values as factor loadings, for example betas and sectors | |
+
+These results have several values per symbol, so only the inputs named `risk` and `factors` accept them. The
+pipe needs `gaps = "keep"`. A symbol with fewer than `min_bars` returns is left out. Other missing returns count
+as the symbol's mean.
+
+- `covariance` divides by the number of bars. `decay` weights recent bars more. `shrink` reduces all covariances by
+  a share from 0 to 1, or uses the estimate of Ledoit and Wolf (2004) with `shrink = "ledoit_wolf"`.
+  `unit = "correlation"` gives correlations instead.
+- `factors` scales loadings so that their mean square is 1. `skip` leaves out the first components, for example to
+  keep market exposure and remove the others.
+
+`strata compile` and the dashboard show the variance of each symbol for a covariance, and the first loading for
+factors.
+
+### Building weights
+
+| Type | Inputs | Result | Settings |
+|---|---|---|---|
+| `optimize` | See [Optimizer](#optimizer) | Weights | |
+| `risk_parity` | `risk`, optional `budget` | Shares that contribute equal risk, or risk proportional to `budget` | |
+| `hierarchical` | `risk` | Shares from hierarchical risk parity, dividing along the cluster tree | |
+| `clusters` | `risk` | A cluster number per symbol, by hierarchical clustering | `corr`, `linkage` |
+| `without_factors` | `values`, `factors` | The values with their exposure to the factors removed | |
+| `portfolio_risk` | `weights`, `risk` | Standard deviation of the portfolio per bar. Missing if a symbol with a weight has no risk | |
+
+`risk_parity` and `hierarchical` give shares that add up to 1. Use `capped` or `weights` to turn them into
+weights.
+
+`clusters` joins symbols while the correlation between clusters is at least `corr`. It uses average linkage, or
+single linkage with `linkage = "single"`. With `capped`, it limits the total of each cluster:
+
+```toml
+risk    = { type = "covariance", of = "returns", window = 126, shrink = "ledoit_wolf" }
+shares  = { type = "hierarchical", of = { risk = "risk" } }
+cluster = { type = "clusters", of = { risk = "risk" }, corr = 0.6 }
+book    = { type = "capped", of = "shares", cap = 0.1, by = "cluster", group_cap = 0.3 }
+```
+
+What a cluster loses goes to the others in proportion, up to `cap`. If the clusters could not hold the total,
+the limit becomes an equal share for each. `by` accepts any other label as well, such as a sector.
+
+### Optimizer
+
+`optimize` finds the weights *w* that maximize
+
+> score · w − ½ · risk_aversion · w′ risk w − ½ · factor_aversion · |factors′ w|² − ½ · Σ variance · w² − Σ cost · |w − held|
+
+| Input | Description | Default |
+|---|---|---|
+| `score` | Expected return per symbol, in the same unit as the costs | Required |
+| `short_score` | Expected return used for short positions. Low values are sold short first | `score` |
+| `cap`, `short_cap` | Largest long and short weight | `cap` is required; `short_cap` is the same |
+| `long`, `short` | Total of the long and of the short weights | 1 and 0 |
+| `variance` | Penalty for each symbol's own squared weight | 0 |
+| `risk`, `risk_aversion` | A covariance and its weight | None, 1 |
+| `factors`, `factor_aversion` | Factor loadings and the penalty for exposure to them | None, 1 |
+| `held`, `cost` | Current weights, and the cost of changing each | 0 |
+| `can_long`, `can_short` | 0 for symbols that may not be held on that side | 1 |
+
+- The totals are targets. If the caps do not allow them, the remainder stays in cash.
+- A symbol without a score can only be held on the side for which it has one. One without a cap, variance, risk or loadings gets a weight of zero, even if it is held.
+- If `long`, `short` or an aversion is missing, all weights are zero.
+- A symbol is never long and short at the same time. If the best solution would hold it on both sides, it
+  goes to the side where it is the larger part of the total, and the weights are computed again.
+- With costs, small differences in the score do not cause trades. A separate `rebalance` layer is rarely needed.
+
+Common methods are special cases:
+
+| Method | Inputs |
+|---|---|
+| Minimum variance | `score = 0`, `risk` |
+| Mean-variance | `score`, `risk`, `risk_aversion` |
+| Maximum diversification | `score = 0`, a `risk` with `unit = "correlation"`; then divide the weights by the volatility and use `capped` |
+| Market neutral | `long` and `short` equal, `factors` with a high `factor_aversion` |
+
+### Target volatility
+
+```toml
+raw    = { type = "portfolio_risk", of = { weights = "book", risk = "risk" } }
+scale  = { type = "formula", of = "raw", value = "min(1.5, 0.10 / (raw * sqrt(252)))" }
+sized  = { type = "formula", of = ["book", "scale"], value = "book * scale" }
+target = { type = "weights", of = "sized" }
+```
 
 ## Memory
 

@@ -9,11 +9,11 @@ use std::collections::BTreeMap;
 
 use crate::data::Data;
 use crate::graph::{Input, Step};
-use crate::layers::Takes;
+use crate::layers::{Gives, Takes};
 use crate::memory::{Memory, Recalled, MEMORY};
 use crate::network::Runner;
 use crate::recipe::{Gaps, IfMissing, Per, Source};
-use crate::{matrix, normal};
+use crate::{construct, matrix, normal};
 use crate::{Model, Result};
 
 /// One pipe's data. Rows are bars, oldest first; the last one is the newest that is finished.
@@ -29,7 +29,8 @@ pub struct Feed<'a> {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Outcome {
     pub active: Vec<bool>,
-    /// One per symbol, or a single one for the market. NaN where there is none.
+    /// One per symbol, or a single one for the market. NaN where there is none. Of a covariance
+    /// it is each symbol's variance, and of factors its loading on the first one.
     pub layers: BTreeMap<String, Vec<f64>>,
     /// Zero means to hold nothing. NaN means the symbol sat out.
     pub weights: Vec<f64>,
@@ -97,9 +98,12 @@ impl Model {
             }
             done.push(values);
         }
-        let newest = |values: &Values| values.iter().map(|v| v[0]).collect::<Vec<_>>();
+        let newest = |step: &Step, values: &Values| -> Vec<f64> {
+            let own = |i| if step.kind.gives == Gives::Risk { i } else { 0 };
+            values.iter().enumerate().map(|(i, v)| v[own(i)]).collect()
+        };
         let layers: BTreeMap<_, _> =
-            self.steps().iter().zip(&done).map(|(s, v)| (s.name.clone(), newest(v))).collect();
+            self.steps().iter().zip(&done).map(|(s, v)| (s.name.clone(), newest(s, v))).collect();
         let weights = layers[&self.recipe().output.weights].clone();
         let memory = Memory::save(self, recalled, &layers);
         Ok(Outcome { active, layers, weights, memory })
@@ -176,7 +180,7 @@ impl Step {
         let fields: Vec<Option<Values>> = all
             .iter()
             .map(|input| match input {
-                Input::Step(_) | Input::Memory(_) | Input::Group(_) => None,
+                Input::Step(_) | Input::Memory(_) | Input::Group(_) | Input::Number(_) => None,
                 Input::Field(pipe, field) => {
                     let s = &series[pipe.as_str()];
                     let values = &s.feed.fields[field];
@@ -191,6 +195,7 @@ impl Step {
         enum Known<'a> {
             ByBar(&'a Values),
             Always(&'a [f64]),
+            Number(f64),
         }
         let inputs: Vec<Known> = all
             .iter()
@@ -199,6 +204,7 @@ impl Step {
                 (Input::Step(step), _) => Known::ByBar(&done[*step]),
                 (Input::Memory(name), _) => Known::ByBar(&memory[name]),
                 (Input::Group(members), _) => Known::Always(members),
+                (Input::Number(n), _) => Known::Number(*n),
                 (_, Some(values)) => Known::ByBar(values),
                 _ => unreachable!("just made"),
             })
@@ -207,6 +213,7 @@ impl Step {
             let values = match inputs[input] {
                 Known::ByBar(values) => values,
                 Known::Always(values) => return values[column],
+                Known::Number(n) => return n,
             };
             values[column.min(values.len() - 1)].get(bar).copied().unwrap_or(f64::NAN)
         };
@@ -315,6 +322,46 @@ impl Step {
                 }
             }
             out
+        };
+        // Inputs that go by name. Of a matrix, `value` gives the row of a symbol.
+        let slot = |name: &str| self.slots.iter().position(|s| *s == name);
+        let named = |name: &str, s: usize, or: f64| slot(name).map_or(or, |i| value(i, s, 0));
+        let row = |i: usize, s: usize| -> &[f64] {
+            match inputs[i] {
+                Known::ByBar(values) => &values[s],
+                _ => unreachable!("only layers give a matrix"),
+            }
+        };
+        // Whether a symbol has its part of a matrix, if there is one.
+        let known_row = |name: &str, s: usize| match slot(name) {
+            Some(i) if name == "risk" => !row(i, s)[s].is_nan(),
+            Some(i) => row(i, s).iter().all(|v| !v.is_nan()),
+            None => true,
+        };
+        let risk_of = |own: &[usize]| -> Vec<f64> {
+            let i = slot("risk").expect("asked for only where it is given");
+            own.iter().flat_map(|a| own.iter().map(|b| row(i, *a)[*b])).collect()
+        };
+        let factors_of = |own: &[usize]| -> Vec<Vec<f64>> {
+            let i = slot("factors").expect("asked for only where they are given");
+            own.iter().map(|s| row(i, *s).to_vec()).collect()
+        };
+        let here = |f: &dyn Fn(usize) -> bool| -> Vec<usize> {
+            (0..active.len()).filter(|s| compared(*s, 0) && f(*s)).collect()
+        };
+        // Symbols that take part get their values, the others `rest`.
+        let give = |own: &[usize], found: Vec<f64>, rest: f64| -> Values {
+            let mut out = vec![vec![rest]; columns];
+            own.iter().zip(found).for_each(|(s, v)| out[*s][0] = v);
+            out
+        };
+        // The last bars of the symbols that have enough of them, oldest first.
+        let table = || -> (Vec<usize>, Vec<Vec<f64>>) {
+            let enough = |s| (0..size()).filter(|b| first(s, *b).is_finite()).count() >= least();
+            let own = here(&enough);
+            let line = |bar| own.iter().map(|s| first(*s, bar)).collect();
+            let rows = (0..size()).rev().map(line).collect();
+            (own, rows)
         };
         // One number for the market from the values there are.
         let market = |f: &dyn Fn(&mut Vec<f64>) -> f64| -> Values {
@@ -677,7 +724,150 @@ impl Step {
             }
             "capped" => {
                 let budget = if self.inputs.len() == 2 { second(0, 0) } else { 1.0 };
-                self.capped(&taking_part(), columns, budget)
+                let values = taking_part();
+                let mut out = self.capped(&values, columns, budget);
+                if let Some(most) = self.settings.maybe("group_cap") {
+                    // A symbol without a label is a group of its own.
+                    let mut labels: Vec<f64> = vec![];
+                    let mut number = |s: usize| {
+                        let label = value(all.len() - 1, s, 0);
+                        labels.iter().position(|l| *l == label).unwrap_or_else(|| {
+                            labels.push(label);
+                            labels.len() - 1
+                        })
+                    };
+                    let group: Vec<usize> = values.iter().map(|(s, _)| number(*s)).collect();
+                    let mut w: Vec<f64> = values.iter().map(|(s, _)| out[*s][0]).collect();
+                    construct::cap_groups(&mut w, &group, self.cap(&values), most);
+                    values.iter().zip(w).for_each(|((s, _), w)| out[*s][0] = w);
+                }
+                out
+            }
+            "covariance" => {
+                let (own, rows) = table();
+                let decay = self.settings.maybe("decay").unwrap_or(1.0);
+                let weights: Vec<f64> =
+                    (0..rows.len()).rev().map(|age| decay.powi(age as i32)).collect();
+                let shrink = match self.settings.maybe("shrink") {
+                    Some(-1.0) => construct::Shrink::LedoitWolf,
+                    share => construct::Shrink::Diagonal(share.unwrap_or(0.0)),
+                };
+                let mut found = construct::covariance(&rows, &weights, shrink);
+                let n = own.len();
+                if self.settings.maybe("unit").is_some() {
+                    let spread: Vec<f64> = (0..n).map(|i| found[i * n + i].sqrt()).collect();
+                    found
+                        .iter_mut()
+                        .enumerate()
+                        .for_each(|(at, v)| *v /= spread[at / n] * spread[at % n]);
+                }
+                // One that never moves has no risk that means anything.
+                let moves = |i: usize| found[i * n + i] > 0.0;
+                let mut out = vec![vec![f64::NAN; columns]; columns];
+                for i in (0..n).filter(|i| moves(*i)) {
+                    for j in (0..n).filter(|j| moves(*j)) {
+                        out[own[i]][own[j]] = found[i * n + j];
+                    }
+                }
+                out
+            }
+            "factors" => {
+                let (own, rows) = table();
+                let count = self.settings.whole("count").expect("required");
+                let skip = self.settings.whole("skip").unwrap_or(0);
+                let mut out = vec![vec![f64::NAN; count]; columns];
+                let found = construct::factors(&rows, skip, count);
+                own.iter().zip(found).for_each(|(s, loadings)| out[*s] = loadings);
+                out
+            }
+            "loadings" => {
+                let all = |s| (0..self.inputs.len()).map(move |i| value(i, s, 0));
+                let whole = |s| compared(s, 0) && all(s).all(|v| v.is_finite());
+                let none = || vec![f64::NAN; self.inputs.len()];
+                (0..columns).map(|s| if whole(s) { all(s).collect() } else { none() }).collect()
+            }
+            "without_factors" => {
+                let own = here(&|s| named("values", s, 0.0).is_finite() && known_row("factors", s));
+                let values: Vec<f64> = own.iter().map(|s| named("values", *s, 0.0)).collect();
+                let left = construct::without_factors(&values, &factors_of(&own));
+                give(&own, left, f64::NAN)
+            }
+            "portfolio_risk" => {
+                let own = here(&|s| zero_if_missing(named("weights", s, 0.0)) != 0.0);
+                let weights: Vec<f64> = own.iter().map(|s| named("weights", *s, 0.0)).collect();
+                // NaN if anything held has no known risk: less would be a wrong answer.
+                let variance = construct::variance(&risk_of(&own), &weights);
+                // Rounding can bring it below 0. `max` alone would turn NaN into 0, no risk at all.
+                vec![vec![if variance < 0.0 { 0.0 } else { variance.sqrt() }]]
+            }
+            "clusters" => {
+                let own = here(&|s| known_row("risk", s));
+                let nearest = self.settings.maybe("linkage").is_some();
+                let corr = self.settings.number("corr");
+                let found = construct::clusters(&risk_of(&own), own.len(), corr, nearest);
+                give(&own, found.into_iter().map(|c| c as f64).collect(), f64::NAN)
+            }
+            "risk_parity" => {
+                let budget = |s| named("budget", s, 1.0);
+                let own =
+                    here(&|s| known_row("risk", s) && budget(s).is_finite() && budget(s) > 0.0);
+                let budget: Vec<f64> = own.iter().map(|s| budget(*s)).collect();
+                give(&own, construct::risk_parity(&risk_of(&own), &budget), f64::NAN)
+            }
+            "hierarchical" => {
+                let own = here(&|s| known_row("risk", s));
+                give(&own, construct::hierarchical(&risk_of(&own), own.len()), f64::NAN)
+            }
+            "optimize" => {
+                let whole = |s| {
+                    let numbers = ["cap", "variance"];
+                    numbers.iter().all(|name| named(name, s, 0.0).is_finite())
+                        && named("variance", s, 0.0) >= 0.0
+                        && known_row("risk", s)
+                        && known_row("factors", s)
+                };
+                // Without a limit or an aversion that it was told to use, it holds nothing.
+                let market = ["long", "short", "risk_aversion", "factor_aversion"];
+                if market.iter().any(|name| !named(name, 0, 0.0).is_finite()) {
+                    return Ok(vec![vec![0.0]; columns]);
+                }
+                let own = here(&whole);
+                let each = |name: &str, or: f64| -> Vec<f64> {
+                    own.iter().map(|s| zero_if_missing(named(name, *s, or))).collect()
+                };
+                // A symbol can be on a side for which it has a score.
+                let shorts = if slot("short_score").is_some() { "short_score" } else { "score" };
+                let limit = |name: &str, allowed: &str, score: &str| -> Vec<f64> {
+                    let name = if slot(name).is_some() { name } else { "cap" };
+                    let caps = each(name, 0.0).into_iter().zip(each(allowed, 1.0));
+                    let caps = caps.map(|(cap, yes)| if yes != 0.0 { cap.max(0.0) } else { 0.0 });
+                    let scored = own.iter().map(|s| named(score, *s, 0.0).is_finite());
+                    caps.zip(scored).map(|(cap, yes)| if yes { cap } else { 0.0 }).collect()
+                };
+                let scaled = |name: &str| named(name, 0, 1.0).max(0.0);
+                let risk = slot("risk").map(|_| {
+                    let by = scaled("risk_aversion");
+                    risk_of(&own).into_iter().map(|v| v * by).collect()
+                });
+                let factors = slot("factors").map(|_| {
+                    let by = scaled("factor_aversion").sqrt();
+                    let rows = factors_of(&own).into_iter();
+                    rows.map(|row| row.into_iter().map(|v| v * by).collect()).collect()
+                });
+                let problem = construct::Problem {
+                    score: each("score", 0.0),
+                    short_score: each(shorts, 0.0),
+                    variance: each("variance", 0.0),
+                    cost: each("cost", 0.0).into_iter().map(|c| c.max(0.0)).collect(),
+                    held: each("held", 0.0),
+                    risk,
+                    factors,
+                    cap: limit("cap", "can_long", "score"),
+                    short_cap: limit("short_cap", "can_short", shorts),
+                    long: named("long", 0, 1.0),
+                    short: named("short", 0, 0.0),
+                };
+                give(&own, problem.solve(), 0.0)
             }
             "weights" => (0..columns)
                 .map(|s| vec![if compared(s, 0) { zero_if_missing(first(s, 0)) } else { 0.0 }])
@@ -735,6 +925,14 @@ impl Step {
         Ok(sums.into_iter().zip(takes_part).map(mean).collect())
     }
 
+    fn cap(&self, values: &[(usize, f64)]) -> f64 {
+        let known = values.iter().filter(|(_, v)| !v.is_nan()).count();
+        match known < self.settings.whole("min_symbols").unwrap_or(0) {
+            true => 1.0 / known as f64,
+            false => self.settings.number("cap"),
+        }
+    }
+
     /// Scales the values to add up to `budget`, holding back those that would pass the cap. Fewer
     /// symbols than `min_symbols` share the budget equally as their cap.
     fn capped(&self, values: &[(usize, f64)], symbols: usize, budget: f64) -> Values {
@@ -742,8 +940,7 @@ impl Step {
             values.iter().filter(|(_, v)| !v.is_nan()).map(|(s, v)| (*s, v.max(0.0))).collect();
         let mut out = vec![vec![0.0]; symbols];
         let n = raw.len() as f64;
-        let few = raw.len() < self.settings.whole("min_symbols").unwrap_or(0);
-        let cap = if few { 1.0 / n } else { self.settings.number("cap") };
+        let cap = self.cap(values);
         if raw.iter().all(|(_, v)| *v == 0.0) || budget.is_nan() || budget <= 0.0 {
             return out;
         }

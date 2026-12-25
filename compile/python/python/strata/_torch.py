@@ -71,8 +71,10 @@ def _for_market(recipe: Mapping, reference: str) -> bool:
         return pipe.get("per") == "market"
     layer = recipe.get("layers", {}).get(head, {})
     of = layer.get("of", [])
+    if isinstance(of, Mapping):  # by name: only the risk of a portfolio is one value
+        return layer.get("type") == "portfolio_risk"
     of = [of] if isinstance(of, str) else of
-    return layer.get("type") == "market_mean" or (
+    return (layer.get("type", "").startswith("market_") and "by" not in layer) or (
         bool(of) and all(_for_market(recipe, r) for r in of)
     )
 

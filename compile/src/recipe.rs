@@ -98,7 +98,7 @@ pub enum IfMissing {
 pub struct Layer {
     #[serde(rename = "type")]
     pub kind: String,
-    pub of: Names,
+    pub of: Inputs,
     /// Only compare symbols for which this is true.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub among: Option<String>,
@@ -143,6 +143,32 @@ pub struct Saved {
 pub enum Names {
     One(String),
     Many(Vec<String>),
+}
+
+/// Inputs in order, or each by the name of what it is for.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Inputs {
+    Names(Names),
+    Named(BTreeMap<String, Given>),
+}
+
+/// An input, or a number that is the same for all symbols.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Given {
+    Input(String),
+    Number(f64),
+}
+
+impl Inputs {
+    /// What is given in order. Empty if the inputs have names.
+    pub fn list(&self) -> &[String] {
+        match self {
+            Inputs::Names(names) => names.list(),
+            Inputs::Named(_) => &[],
+        }
+    }
 }
 
 impl Names {
