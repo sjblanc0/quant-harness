@@ -74,6 +74,17 @@ To average several models, list them all in the recipe: `"data": ["a", "b"]`.
 
 `build` raises a `ValueError` listing all problems it finds in a recipe.
 
+### From the command line
+
+`strata compile` builds the same file from a TOML recipe and
+[trained data files](strata-format.md#trained-data):
+
+```sh
+strata compile day-1.toml --data model=model.json --universe symbols.txt --through 2024-05-31
+```
+
+See [`strata compile`](cli.md#strata-compile-recipe) for all options.
+
 ## Verify the model
 
 `model.run` returns the target weights, and `model.layers` returns the latest value of every layer.

@@ -5,22 +5,30 @@ Written in Rust, with Python bindings.
 
 ## Installation
 
-Python package, which requires [Rust](https://rustup.rs) to build:
+The compiler is part of the `strata` command. From the root of the repository:
+
+```sh
+uv tool install ./harness --with ./compile/python
+```
+
+To use it only as a Python library:
 
 ```sh
 pip install "strata-compile @ git+https://github.com/sjblanc0/strata-harness#subdirectory=compile/python"
 ```
 
-Standalone command-line tool, from this directory:
-
-```sh
-cargo install --path .
-```
-
-This installs `stratac`, which provides the `compile`, `show` and `layers` commands. The
-[`strata`](../docs/cli.md) command of the harness includes the same commands.
+Both require [Rust](https://rustup.rs) at install time.
 
 ## Usage
+
+From the command line, in this directory:
+
+```sh
+printf 'AAA BBB CCC' > symbols.txt
+strata compile tests/data/day.toml --data trees=tests/data/trees.txt \
+  --universe symbols.txt --through 2024-06-28 --out day-1.strata
+strata show day-1.strata
+```
 
 From Python:
 
@@ -29,15 +37,6 @@ import strata
 
 model = strata.build(recipe, universe=symbols, through="2024-06-28", data={"trees": booster})
 model.save("day-1.strata")
-```
-
-From the command line:
-
-```sh
-printf 'AAA BBB CCC' > symbols.txt
-stratac compile tests/data/day.toml --data trees=tests/data/trees.txt \
-  --universe symbols.txt --through 2024-06-28 --out day-1.strata
-stratac show day-1.strata
 ```
 
 ## Documentation

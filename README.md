@@ -47,6 +47,31 @@ strata ui
 
 The dashboard is served at <http://127.0.0.1:8788>. Stop the daemon with `strata down`.
 
+## Usage
+
+`strata` runs the harness, and `strata compile` runs the compiler.
+
+| Command | Description |
+|---|---|
+| `strata new DIR` | Create a workspace |
+| `strata backtest NAME` | Backtest a deployment |
+| `strata up` | Start the daemon |
+| `strata status` | Show the state of each deployment |
+| `strata log NAME` | Show recent activity |
+| `strata compile RECIPE` | Compile a trained model into a `.strata` file |
+| `strata show MODEL` | Validate and describe a compiled model |
+| `strata install FILE` | Install a compiled model |
+
+To compile and install a model:
+
+```sh
+strata compile day-1.toml --data trees=trees.txt --universe symbols.txt --through 2024-06-28
+strata show day-1.strata
+strata install day-1.strata
+```
+
+See the [command-line reference](docs/cli.md) for all commands and options.
+
 ## Example
 
 A model is a Python class that returns target weights:
