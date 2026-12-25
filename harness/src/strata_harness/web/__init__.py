@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from functools import lru_cache
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -10,18 +11,19 @@ from urllib.parse import parse_qs, urlsplit
 import pandas as pd
 
 from ..config import ConfigError, Deployment, Workspace
-from ..report import PERIODS, breakdown, daily_returns, metrics
+from ..report import PERIODS, breakdown, daily_returns, metrics, shortfall
+from ..runs import Runs
 from ..store import Store
 
 PAGE = Path(__file__).with_name("index.html")
 MAX_POINTS = 1500
 
 
-def _points(equity: pd.Series) -> dict:
+def _points(equity: pd.Series, most: int = MAX_POINTS) -> dict:
     """Growth of 1, thinned to what a screen can show."""
     if equity.empty:
         return {"t": [], "v": []}
-    step = -(-len(equity) // MAX_POINTS)
+    step = -(-len(equity) // most)
     kept = equity.iloc[sorted({0, *range(len(equity) - 1, -1, -step)})]
     return {"t": (kept.index.as_unit("ms").asi8).tolist(), "v": (kept / equity.iloc[0]).tolist()}
 
@@ -67,28 +69,85 @@ def detail(ws: Workspace, name: str) -> dict:
     d, store = ws.deployment(name), ws.store()
     per_year = d.cal.per_year
     series = {}
-    for source, key in ((d.mode, d.key), ("backtest", f"{d.name}@backtest")):
-        equity = store.equity(key)
-        if equity.empty:
-            continue
+    equity = store.equity(d.key)
+    if not equity.empty:
         returns = daily_returns(equity, d.cal)
-        series[source] = {
+        series[d.mode] = {
             "curve": _points(equity),
             "metrics": metrics(returns, per_year),
             "breakdowns": {by: breakdown(returns, by, per_year) for by in PERIODS},
             "start": str(equity.index[0]),
             "end": str(equity.index[-1]),
         }
-    if "backtest" in series:
-        series["backtest"].update(store.get(f"{d.name}@backtest", "summary", {}))
+    orders = store.rows("orders", d.key, 60)
+    if tested := ws.runs().newest(d.name):
+        series["backtest"] = _series(ws.runs(), tested) | {"id": tested["id"]}
     return {
         **summary(d, store),
         "series": series,
         "targets": store.get(d.key, "targets", {}),
         "positions": store.get(d.key, "positions", {}),
         "events": store.rows("events", d.key, 60),
-        "orders": store.rows("orders", d.key, 60),
+        "orders": orders,
+        "shortfall": shortfall(orders),
         "fills": store.rows("fills", d.key, 60),
+    }
+
+
+def _series(runs: Runs, run: dict) -> dict:
+    """The same numbers for a backtest, and the Sharpe ratio of each period at twice the costs."""
+    returns, per_year = runs.table(run["id"], "returns"), run["per_year"]
+    breakdowns = {by: breakdown(returns["net"], by, per_year) for by in PERIODS}
+    if "at_2x" in returns:
+        for by, rows in breakdowns.items():
+            for row, twice in zip(rows, breakdown(returns["at_2x"], by, per_year), strict=True):
+                row["sharpe_2x"] = twice["sharpe"]
+    return {
+        "curve": _points(runs.table(run["id"], "equity")["equity"]),
+        "metrics": run["metrics"],
+        "breakdowns": breakdowns,
+        "start": run["start"],
+        "end": run["end"],
+    }
+
+
+def backtests(ws: Workspace) -> dict:
+    """All saved backtests, the newest first."""
+    runs = ws.runs()
+    return {"workspace": ws.name, "backtests": [
+        {**run, "curve": _curve(runs.folder, run["id"])} for run in runs.list()
+    ]}  # fmt: skip
+
+
+@lru_cache(maxsize=2000)  # a run never changes
+def _curve(folder: Path, id: str) -> dict:
+    """Growth by session, as coarse as a chart of many allows: the page asks for all of them."""
+    growth = (1 + Runs(folder, 1).table(id, "returns")["net"]).cumprod().round(5)
+    growth.index = pd.DatetimeIndex(growth.index).tz_localize("UTC")
+    return _points(growth, 300)
+
+
+def backtest_detail(ws: Workspace, id: str) -> dict:
+    runs = ws.runs()
+    try:
+        run = runs.about(id)
+    except KeyError:
+        raise ConfigError(f"there is no backtest called {id!r}") from None
+    trades, events = (runs.table(id, name).iloc[::-1] for name in ("trades", "events"))
+    weights = runs.table(id, "weights")
+    last = weights[weights["time"] == weights["time"].max()]
+    notable = events[(events["status"] != "done") | (events["kind"] == "fit")]
+    return {
+        **run,
+        **_series(runs, run),
+        "targets": dict(zip(last["symbol"], last["weight"], strict=True)),
+        "decided": None if last.empty else last["time"].iloc[0].isoformat(),
+        "trades": [
+            {**row, "time": row["time"].isoformat()} for row in trades.head(100).to_dict("records")
+        ],
+        "events": [
+            {**row, "time": row["time"].isoformat()} for row in notable.head(100).to_dict("records")
+        ],
     }
 
 
@@ -108,12 +167,17 @@ def make_server(ws: Workspace, ui: dict) -> ThreadingHTTPServer:
                 return self._send(403, b"forbidden", "text/plain")
             url = urlsplit(self.path)
             try:
-                if url.path == "/" or url.path.startswith("/d/"):
+                query = parse_qs(url.query)
+                if url.path in ("/", "/backtests") or url.path.startswith(("/d/", "/b/")):
                     self._send(200, _page(ui), "text/html; charset=utf-8")
                 elif url.path == "/api/overview":
                     self._json(200, overview(ws))
                 elif url.path == "/api/deployment":
-                    self._json(200, detail(ws, parse_qs(url.query).get("name", [""])[0]))
+                    self._json(200, detail(ws, query.get("name", [""])[0]))
+                elif url.path == "/api/backtests":
+                    self._json(200, backtests(ws))
+                elif url.path == "/api/backtest":
+                    self._json(200, backtest_detail(ws, query.get("id", [""])[0]))
                 else:
                     self._json(404, {"error": "not found"})
             except ConfigError as problem:

@@ -43,6 +43,18 @@ complete implementation.
 - `sync` must report each fill exactly once, including across restarts. Use `save` and `restore` to
   persist the required state.
 
+To support [styles of execution](execution.md) other than `market`, add these:
+
+| Member | Description |
+|---|---|
+| `kinds` | The kinds of orders accepted, from `"market"`, `"limit"`, `"open"` and `"close"` |
+| `orders(ids, since)` | Returns an `OrderState` for each of these orders. Leave out orders that the broker does not know (yet) |
+| `hold(kind, at, cal)` | Optional. The earliest time from `at` on at which an order for the `"open"` or `"close"` auction is accepted |
+| `fractional_shorts` | Optional. `False` if short positions must be whole shares |
+
+Without `orders`, orders are sent once and not followed. A position then takes two decisions to switch sides if
+`can_flip` is `False`.
+
 ## Tables
 
 A table is an additional dataset for Python models, available as `ctx.table("earnings")`:

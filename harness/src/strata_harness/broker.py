@@ -10,17 +10,20 @@ import pandas as pd
 
 if TYPE_CHECKING:
     from .data import Bars
+    from .schedule import Calendar
 
 
 @dataclass(frozen=True)
 class Order:
-    """A market order. ``qty`` is signed; ``id`` is unique per decision and symbol."""
+    """One order. ``qty`` is signed; ``id`` is never used for another order."""
 
     id: str
     at: pd.Timestamp
     symbol: str
     qty: float
-    price: float  # the price it was sized at
+    price: float  # the price at the decision
+    kind: str = "market"  # or "limit", or "open" or "close" for an auction
+    limit: float | None = None  # the worst price that a limit order accepts
 
 
 @dataclass(frozen=True)
@@ -31,6 +34,16 @@ class Fill:
     qty: float
     price: float
     cost: float = 0.0
+
+
+@dataclass(frozen=True)
+class OrderState:
+    """What has become of an order."""
+
+    open: bool  # it may still fill
+    filled: float  # signed shares so far
+    price: float | None = None  # their average price
+    detail: str = ""
 
 
 @dataclass(frozen=True)
@@ -58,7 +71,16 @@ class OrderRejected(Exception):
 
 
 class Broker(Protocol):
-    """Implement this to trade somewhere new. See ``alpaca.py`` for a complete example."""
+    """Implement this to trade somewhere new. See ``alpaca.py`` for a complete example.
+
+    These are optional, and allow more styles of execution:
+
+    - ``kinds``: the kinds of `Order` it takes. Only "market" if missing.
+    - ``orders(ids, since)``: an `OrderState` for each of these orders, sent since that time.
+      Without it, orders are sent and forgotten.
+    - ``hold(kind, at, cal)``: the first time from ``at`` on when it takes "open" or "close" orders.
+    - ``fractional_shorts``: False if only long positions can be split.
+    """
 
     id: str | None  # the account; two deployments may not share one
     live: bool  # True if real money moves
@@ -103,6 +125,8 @@ class SimBroker:
     id = None
     live = False
     can_flip = True
+    simulated = True
+    kinds = ("market", "limit", "open", "close")
 
     def __init__(
         self,
@@ -111,13 +135,17 @@ class SimBroker:
         start: pd.Timestamp,
         costs: Costs | None = None,
         fractional: bool = True,
+        cal: Calendar | None = None,
     ):
         self.symbols, self.costs, self.fractional = list(symbols), costs or Costs(), fractional
+        self._column = {symbol: i for i, symbol in enumerate(self.symbols)}
+        self.cal = cal  # to tell which bars have an auction
         self.cash = float(cash)
         self.time = start  # everything up to here is settled
         self.qty = np.zeros(len(self.symbols))
         self.price = np.full(len(self.symbols), np.nan)
         self.pending: dict[str, Order] = {}
+        self.done: dict[str, tuple[float, float]] = {}  # filled since the last cancel
         self._bars: Bars | None = None
 
     @property
@@ -134,6 +162,11 @@ class SimBroker:
 
     def cancel(self) -> None:
         self.pending.clear()
+        self.done.clear()
+
+    def orders(self, ids: list[str], since: pd.Timestamp) -> dict[str, OrderState]:
+        waiting = {order.id for order in self.pending.values()}
+        return {id: OrderState(id in waiting, *self.done.get(id, (0.0, None))) for id in ids}
 
     def sync(self, bars: Bars, now: pd.Timestamp) -> Activity:
         if bars is not self._bars:
@@ -142,31 +175,47 @@ class SimBroker:
         new = bars.between(self.time, now)
         fills, marks = [], []
         opens, closes = new.open.to_numpy(), new.close.to_numpy()
+        highs, lows = new.high.to_numpy(), new.low.to_numpy()
         for i, end in enumerate(new.end):
             shorts = float(np.minimum(self.qty * np.nan_to_num(self.price), 0.0).sum())
             years = (end - self.time) / pd.Timedelta("365D")
             self.cash += shorts * self.costs.borrow * years
-            fills += self._fill(new.start[i], opens[i])
+            if self.pending:
+                fills += self._fill(new.start[i], end, opens[i], highs[i], lows[i], closes[i])
             seen = np.isfinite(closes[i])
             self.price[seen] = closes[i][seen]
             self.time = end
             marks.append((end, self.equity))
         return Activity(fills, marks, self.account().positions)
 
-    def _fill(self, start: pd.Timestamp, opens: np.ndarray) -> list[Fill]:
+    def _fill(self, start, end, opens, highs, lows, closes) -> list[Fill]:
         fills = []
         for symbol, order in list(self.pending.items()):
-            j = self.symbols.index(symbol)
-            price = float(opens[j])
+            j = self._column[symbol]
+            price, at = float(opens[j]), start
             if start < order.at or not np.isfinite(price):
                 continue  # the order waits for the symbol's next bar
+            if order.kind == "limit":
+                buys, limit = order.qty > 0, order.limit
+                if not (price <= limit if buys else price >= limit):
+                    # Prices that only touched the limit may not have reached this order.
+                    if not (lows[j] < limit if buys else highs[j] > limit):
+                        continue
+                    price = limit
+            elif order.kind == "open" and self.cal.hours_at(start)[0] != start:
+                continue
+            elif order.kind == "close":
+                if self.cal.hours_at(start)[1] != end or not np.isfinite(closes[j]):
+                    continue
+                price, at = float(closes[j]), end
             cost = abs(order.qty) * price * self.costs.bps / 1e4
             self.cash -= order.qty * price + cost
             self.qty[j] += order.qty
             if abs(self.qty[j]) < 1e-9:
                 self.qty[j] = 0.0
             self.price[j] = price
-            fills.append(Fill(order.id, start, symbol, order.qty, price, cost))
+            fills.append(Fill(order.id, at, symbol, order.qty, price, cost))
+            self.done[order.id] = order.qty, price
             del self.pending[symbol]
         return fills
 
@@ -189,8 +238,10 @@ class SimBroker:
                 s: p for s, p in zip(self.symbols, self.price.tolist(), strict=True) if p == p
             },
             "pending": [
-                [o.id, o.at.isoformat(), o.symbol, o.qty, o.price] for o in self.pending.values()
+                [o.id, o.at.isoformat(), o.symbol, o.qty, o.price, o.kind, o.limit]
+                for o in self.pending.values()
             ],
+            "done": self.done,
         }
 
     def restore(self, state: dict) -> None:
@@ -201,7 +252,8 @@ class SimBroker:
         self.qty = np.array([state["qty"].get(s, 0.0) for s in self.symbols])
         self.price = np.array([state["price"].get(s, np.nan) for s in self.symbols])
         self.pending = {
-            s: Order(i, pd.Timestamp(at), s, q, p)
-            for i, at, s, q, p in state["pending"]
+            s: Order(i, pd.Timestamp(at), s, q, p, *kind)
+            for i, at, s, q, p, *kind in state["pending"]
             if s in self.symbols
         }
+        self.done = {id: tuple(filled) for id, filled in state.get("done", {}).items()}

@@ -18,6 +18,7 @@ class FakeAlpaca:
     def __init__(self):
         self.orders, self.fills, self.positions, self.requests = {}, [], {}, []
         self.fail_next, self.quotes = 0, {}
+        self.states, self.unlisted = {}, set()
         fake = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -62,6 +63,14 @@ class FakeAlpaca:
             return 200, fills[after : after + int(query["page_size"])]
         if path == "/v2/orders" and method == "DELETE":
             return 207, []
+        if path == "/v2/orders:by_client_order_id":
+            id = query["client_order_id"]
+            return (200, self.told(id)) if id in self.orders else (404, {"message": "not found"})
+        if path == "/v2/orders" and method == "GET":
+            found = [self.told(id) for id in self.orders if id not in self.unlisted]
+            after = pd.Timestamp(query["after"])
+            found = [o for o in found if pd.Timestamp(o["submitted_at"]) > after]
+            return 200, found[: int(query["limit"])]
         if path == "/v2/orders":
             if body["symbol"] == "POOR":
                 return 403, {"message": "insufficient buying power"}
@@ -86,6 +95,14 @@ class FakeAlpaca:
             rows = [{"t": t.isoformat(), "bp": bid, "ap": ask} for t, bid, ask in found]
             return 200, {"quotes": {query["symbols"]: rows} if rows else {}}
         return 404, {"message": path}
+
+    def told(self, id):
+        number = list(self.orders).index(id)
+        return {
+            "id": f"alpaca-{number}", "client_order_id": id, "side": self.orders[id]["side"],
+            "submitted_at": (NOW + pd.Timedelta(milliseconds=number // 3)).isoformat(),
+            "status": "new", "filled_qty": "0", "filled_avg_price": None, **self.states.get(id, {}),
+        }  # fmt: skip
 
     def fill(self, side, qty, symbol="SPY"):
         self.fills.append(
@@ -197,3 +214,56 @@ def test_quotes_are_the_ones_standing_when_a_bar_ends(fake):
     assert len(fake.requests) == 6  # the bar from 14:01 has not ended
     with pytest.raises(ValueError, match="parquet"):
         feed.fetch(["SPY"], at("14:00") - pd.Timedelta("30D"), at("14:01"))
+
+
+def test_kinds_of_orders(fake):
+    broker = AlpacaBroker(url=fake.url)
+    broker.submit(Order("a", NOW, "SPY", 2, 10.0, "limit", 10.0199))
+    broker.submit(Order("b", NOW, "SPY", -2, 10.0, "limit", 10.0101))
+    broker.submit(Order("c", NOW, "SPY", 2, 0.5, "limit", 0.50019))
+    broker.submit(Order("d", NOW, "SPY", 2, 10.0, "open"))
+    broker.submit(Order("e", NOW, "SPY", 2, 10.0, "close"))
+    sent = [(o["type"], o["time_in_force"], o.get("limit_price")) for o in fake.orders.values()]
+    assert sent == [
+        ("limit", "day", "10.01"), ("limit", "day", "10.02"), ("limit", "day", "0.5001"),
+        ("market", "opg", None), ("market", "cls", None),
+    ]  # fmt: skip
+    assert (
+        "close" in broker.kinds and "close" not in AlpacaBroker(fractional=True, url=fake.url).kinds
+    )
+
+
+def test_what_became_of_orders(fake):
+    broker = AlpacaBroker(url=fake.url)
+    ids = [f"o{i}" for i in range(1203)]  # more than two pages
+    for id in ids:
+        broker.submit(order(-3, id=id))
+    fake.states["o0"] = {"status": "filled", "filled_qty": "3", "filled_avg_price": "9.5"}
+    fake.states["o1"] = {"status": "canceled", "filled_qty": "1", "filled_avg_price": "9"}
+    fake.unlisted = {"o7"}  # sent a moment ago
+    states = broker.orders([*ids, "never"], NOW)
+    assert len(states) == 1203
+    assert (states["o0"].open, states["o0"].filled, states["o0"].price) == (False, -3, 9.5)
+    assert (states["o1"].open, states["o1"].filled, states["o1"].detail) == (False, -1, "canceled")
+    assert states["o2"].open and states["o7"].open and states["o2"].price is None
+
+
+@pytest.mark.parametrize(
+    "kind, day, clock, until",
+    [
+        ("open", "2024-06-03", "09:26", None),
+        ("open", "2024-06-03", "09:27", "19:01"),
+        ("open", "2024-06-03", "16:05", "19:01"),
+        ("open", "2024-06-03", "19:01", None),
+        ("close", "2024-06-03", "15:45", None),
+        ("close", "2024-06-03", "15:50", "19:01"),
+        ("close", "2024-07-03", "12:45", None),  # closes at 13:00
+        ("close", "2024-07-03", "12:55", "19:01"),
+    ],
+)
+def test_orders_for_an_auction_wait_until_alpaca_takes_them(fake, kind, day, clock, until):
+    def ny(clock):
+        return pd.Timestamp(f"{day} {clock}", tz="America/New_York")
+
+    found = AlpacaBroker(url=fake.url).hold(kind, ny(clock).tz_convert("UTC"), Calendar())
+    assert found == ny(until or clock)

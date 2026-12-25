@@ -18,13 +18,16 @@ import pandas as pd
 
 from . import installed, places, settings
 from .archive import Archive, read_size
+from .backtest import remember
 from .broker import Broker, Costs, SimBroker
-from .data import Market, Parquet, Synthetic
+from .data import Market, Parquet, StaleData, Synthetic
 from .engine import Engine, Limits
 from .errors import ConfigError
+from .execution import Execution
 from .exported import SUFFIX, Exported, Versions
 from .feeds import IRREGULAR, Connection, FeedError, Pipes, misfits
 from .model import Model
+from .runs import Runs
 from .schedule import Calendar, calendar
 from .store import Store
 
@@ -75,10 +78,13 @@ class Deployment:
     broker: dict = field(default_factory=lambda: {"use": "sim"})
     costs: dict = field(default_factory=dict)
     limits: dict = field(default_factory=dict)
+    execution: dict = field(default_factory=dict)  # how orders are placed
     tables: dict = field(default_factory=dict)
     refit: dict = field(default_factory=dict)  # keep, and optionally use: a trainer
+    warm_up: str | None = None  # how long to run over the past first, for a model that remembers
     record: int = 200  # how many decisions of a Strata model to keep for `strata replay`
     root: Path = Path(".")
+    collected: bool = False  # not in the file: use the collected data instead of the feeds
 
     @classmethod
     def read(cls, path: Path, defaults: dict | None = None) -> Deployment:
@@ -86,7 +92,7 @@ class Deployment:
             raw = tomllib.loads(path.read_text())
         except (OSError, tomllib.TOMLDecodeError) as problem:
             raise ConfigError(f"{path}: {problem}") from problem
-        known = {f.name for f in fields(cls)} - {"root"}
+        known = {f.name for f in fields(cls)} - {"root", "collected"}
         if unknown := sorted(set(raw) - known):
             raise ConfigError(f"{path}: unknown settings {unknown}")
         folder = path.resolve().parent
@@ -109,8 +115,15 @@ class Deployment:
             raise ConfigError(f"{path}: name may only use letters, digits, '-' and '_'")
         if self.feeds and not exported:
             raise ConfigError(f"{path}: [feeds] are for {SUFFIX} models; others use [data]")
+        Execution.read(self.execution)
         if self.mode not in MODES:
             raise ConfigError(f"{path}: mode must be 'paper' or 'live'")
+        try:
+            long = self.warm_up is None or pd.Timedelta(self.warm_up) > pd.Timedelta(0)
+        except ValueError:
+            long = False
+        if not long:
+            raise ConfigError(f'{path}: warm_up must be a time such as "250D"')
         if type(self.record) is not int or self.record < 0:
             raise ConfigError(f"{path}: record must be a number of decisions, or 0")
         if not (self.symbols or unreadable) or len(set(self.symbols)) != len(self.symbols):
@@ -184,7 +197,7 @@ class Deployment:
         return _make(partial(Trainer, self, path), options, "refit")
 
     def build_market(self, window: str) -> Market:
-        source = self._connect(self.data, "data")
+        source = self._collected(self.data, self._connect(self.data, "data"), needed=False)
         tables = {name: self._table(options) for name, options in self.tables.items()}
         return Market(source, self.symbols, self.cal, window, tables)
 
@@ -209,14 +222,28 @@ class Deployment:
             pipe, feed = about["recipe"]["pipes"].get(name), connection.feed
             if pipe is None or misfits(pipe, connection):
                 raise ConfigError(f"[feeds.{name}] does not fit the model")
-            use, options = options.pop("use"), self._paths(options)
-            which = {
-                "use": use, "options": options, "freq": feed.freq, "calendar": self.calendar,
-                "per": getattr(feed, "per", "symbol"),
-            }  # fmt: skip
-            symbols = about["universe"]
+            which, symbols = self._identity(options, feed), about["universe"]
             found.append(FeedInUse(name, which, feed, pipe, plans[name], symbols, connection.names))
         return found
+
+    def _identity(self, options: dict, feed: Any) -> dict:
+        """What tells a feed apart from others: collected data belongs to exactly one."""
+        options = self._paths(options)
+        return {
+            "use": options.pop("use"), "options": options, "freq": feed.freq,
+            "calendar": self.calendar, "per": getattr(feed, "per", "symbol"),
+        }  # fmt: skip
+
+    def _collected(self, options: dict, feed: Any, needed: bool = True) -> Any:
+        """The collected data of a feed, if this deployment is to use that."""
+        if not self.collected:
+            return feed
+        data = self.workspace.archive().dataset(self._identity(options, feed))
+        if data.files():
+            return data
+        if needed:
+            raise ConfigError(f"nothing was collected from {options['use']}: see strata collect")
+        return feed
 
     def _connections(self, model: dict, made: dict) -> dict[str, tuple[Connection, dict]]:
         """By pipe: its feed, and the settings that made it."""
@@ -225,7 +252,7 @@ class Deployment:
         def connect(options: dict, table: str) -> Any:
             key = table, options.get("freq")
             if key not in made:
-                made[key] = self._connect(options, table)
+                made[key] = self._collected(options, self._connect(options, table))
             return made[key]
 
         connections = {}
@@ -276,7 +303,7 @@ class Deployment:
         use, live = options.pop("use", "sim"), self.mode == "live"
         if use == "sim":
             costs = _make(Costs, self.costs, "costs")
-            build = partial(SimBroker, self.symbols, self.cash, now, costs)
+            build = partial(SimBroker, self.symbols, self.cash, now, costs, cal=self.cal)
         elif use == "alpaca":
             from .alpaca import AlpacaBroker
 
@@ -301,11 +328,31 @@ class Deployment:
         engine = Engine(
             self.key, model, market, broker, store, self.build_limits(), self.grace,
             keep=self.refit.get("keep", 5), record=self.record,
+            execution=self.build_execution(),
         )  # fmt: skip
-        if store.get(self.key, "cursor") is None and isinstance(broker, SimBroker):
-            store.add_equity(self.key, [(now, self.cash)])
+        if store.get(self.key, "cursor") is None:
+            if self.warm_up:
+                store.set(self.key, "model", self._warm_up(now))
+            if isinstance(broker, SimBroker):
+                store.add_equity(self.key, [(now, self.cash)])
         engine.resume(now)
         return engine
+
+    def _warm_up(self, now: pd.Timestamp) -> dict:
+        """What the model remembers when it starts: it first runs over the time before."""
+        model = self.build_model()
+        if not isinstance(model, Exported):
+            raise ConfigError(f"{self.name}: warm_up is for {SUFFIX} models")
+        try:
+            fitted = model.load(Versions(_model_path(self.model, self.root)).newest()[0])
+            log.info("%s: running over the last %s to warm up", self.name, self.warm_up)
+            return remember(
+                model, self.build_market(model.window), fitted, now, self.warm_up, cash=self.cash,
+                costs=_make(Costs, self.costs, "costs"), limits=self.build_limits(),
+                execution=self.build_execution(),
+            )  # fmt: skip
+        except (OSError, ValueError, StaleData) as problem:
+            raise ConfigError(f"{self.name}: cannot warm up: {problem}") from problem
 
     def check_feeds(self, model: Model) -> None:
         """Fail before anything starts if the newest model's pipes and the feeds do not match."""
@@ -325,6 +372,9 @@ class Deployment:
 
     def build_limits(self) -> Limits:
         return _make(Limits, self.limits, "limits")
+
+    def build_execution(self) -> Execution:
+        return Execution.read(self.execution)
 
     def _paths(self, options: dict) -> dict:
         """A relative path means relative to the workspace."""
@@ -405,6 +455,12 @@ class Workspace:
         options = self.storage()
         folder = Path(options["path"]) if options["path"] else self.make_data()
         return Archive(places.private(folder / "collected"), read_size(options["limit"]))
+
+    def runs(self) -> Runs:
+        """The backtests that were saved."""
+        options = self.storage()
+        folder = Path(options["path"]) if options["path"] else self.make_data()
+        return Runs(places.private(folder / "backtests"), options["backtests"])
 
     def deployments(self) -> list[Deployment]:
         defaults = settings.read(self.root)["defaults"]

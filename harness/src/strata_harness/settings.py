@@ -12,8 +12,8 @@ from .archive import read_size
 from .errors import ConfigError
 from .places import SETTINGS, layers
 
-DEFAULTS = {"calendar", "cash", "grace", "record", "data", "broker", "costs", "limits"}
-TABLES = {"data", "broker", "costs", "limits"}
+DEFAULTS = {"calendar", "cash", "grace", "record", "data", "broker", "costs", "limits", "execution"}
+TABLES = {"data", "broker", "costs", "limits", "execution"}
 UI = {
     "enabled": True,
     "port": 8788,
@@ -24,7 +24,7 @@ UI = {
     "rank_by": "sharpe",
     "top": 20,
 }
-STORAGE = {"collect": True, "limit": "10GB", "every": "session", "path": ""}
+STORAGE = {"collect": True, "limit": "10GB", "every": "session", "path": "", "backtests": 200}
 CHOICES = {
     "theme": ("auto", "light", "dark"),
     "rank_by": ("sharpe", "total_return", "cagr", "max_drawdown", "volatility", "hit_rate"),
@@ -77,6 +77,8 @@ def _wrong(key: str, value) -> str | None:
 
 
 def _wrong_storage(key: str, value) -> str | None:
+    if key == "backtests":
+        return None if type(value) is int and value > 0 else "a whole number above 0"
     if type(value) is not type(STORAGE[key]):
         return "true or false" if key == "collect" else "text"
     try:

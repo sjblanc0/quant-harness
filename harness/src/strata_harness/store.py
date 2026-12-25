@@ -18,7 +18,7 @@ CREATE TABLE IF NOT EXISTS events (
 );
 CREATE TABLE IF NOT EXISTS orders (
     id TEXT PRIMARY KEY, deployment TEXT, at TEXT, symbol TEXT, qty REAL, price REAL,
-    status TEXT, detail TEXT
+    status TEXT, detail TEXT, kind TEXT, limit_price REAL, filled REAL, filled_price REAL
 );
 CREATE TABLE IF NOT EXISTS fills (
     id TEXT PRIMARY KEY, deployment TEXT, at TEXT, symbol TEXT, qty REAL, price REAL, cost REAL
@@ -39,6 +39,9 @@ CREATE TABLE IF NOT EXISTS state (
 """
 
 
+ORDER_COLUMNS = {"kind": "TEXT", "limit_price": "REAL", "filled": "REAL", "filled_price": "REAL"}
+
+
 def stamp(time: pd.Timestamp) -> str:
     """Fixed-width UTC text, so that text order is time order."""
     return pd.Timestamp(time).tz_convert("UTC").strftime("%Y-%m-%dT%H:%M:%S.%fZ")
@@ -55,6 +58,14 @@ class Store:
         if path != ":memory:":
             self.db.execute("PRAGMA journal_mode=WAL")
         self.db.executescript(SCHEMA)
+        have = {row["name"] for row in self.db.execute("PRAGMA table_info(orders)")}
+        for column, kind in ORDER_COLUMNS.items():  # a file from before there were these
+            if column not in have:
+                try:
+                    self.db.execute(f"ALTER TABLE orders ADD COLUMN {column} {kind}")
+                except sqlite3.OperationalError as problem:
+                    if "duplicate column" not in str(problem):  # another process was faster
+                        raise
 
     # events ---------------------------------------------------------------------------
     def record(self, name: str, kind: str, at: pd.Timestamp, status: str, detail: str = ""):
@@ -70,6 +81,14 @@ class Store:
         ).fetchone()
         return row and row[0]
 
+    def amend(self, name: str, kind: str, at: pd.Timestamp, detail: str) -> None:
+        """Add to what was said about an event."""
+        self.db.execute(
+            "UPDATE events SET detail = CASE detail WHEN '' THEN ? ELSE detail || '; ' || ? END"
+            " WHERE deployment=? AND kind=? AND at=?",
+            (detail, detail, name, kind, stamp(at)),
+        )
+
     def mark_interrupted(self, name: str) -> None:
         """Anything still 'started' was cut off by a crash. It is never run twice."""
         self.db.execute(
@@ -81,8 +100,20 @@ class Store:
     # orders, fills, equity --------------------------------------------------------------
     def add_order(self, name: str, order, status: str, detail: str = "") -> None:
         self.db.execute(
-            "INSERT OR REPLACE INTO orders VALUES (?,?,?,?,?,?,?,?)",
-            (order.id, name, stamp(order.at), order.symbol, order.qty, order.price, status, detail),
+            "INSERT OR REPLACE INTO orders (id, deployment, at, symbol, qty, price, status, detail,"
+            " kind, limit_price) VALUES (?,?,?,?,?,?,?,?,?,?)",
+            (
+                order.id, name, stamp(order.at), order.symbol, order.qty, order.price, status,
+                detail, order.kind, order.limit,
+            ),
+        )  # fmt: skip
+
+    def update_order(
+        self, id: str, status: str, filled: float, price: float | None, detail: str = ""
+    ) -> None:
+        self.db.execute(
+            "UPDATE orders SET status=?, filled=?, filled_price=?, detail=? WHERE id=?",
+            (status, filled, price, detail, id),
         )
 
     def add_fills(self, name: str, fills: list) -> None:
@@ -210,3 +241,60 @@ class Store:
     def clear(self, name: str) -> None:
         for table in ("events", "orders", "fills", "equity", "fits", "recordings", "state"):
             self.db.execute(f"DELETE FROM {table} WHERE deployment=?", (name,))
+
+
+class Ledger:
+    """The records of one backtest, with as much of `Store` as an engine needs. Nothing is
+    written anywhere: that would take longer than the backtest."""
+
+    def __init__(self):
+        self.events: list[tuple[pd.Timestamp, str, str, str]] = []
+        self.orders: list[tuple] = []
+        self.fills: list = []
+        self.marks: dict[pd.Timestamp, float] = {}
+        self.targets: list[tuple[pd.Timestamp, dict[str, float]]] = []
+        self._done: set[tuple[str, pd.Timestamp]] = set()
+        self._state: dict[str, str] = {}
+        self._now: pd.Timestamp | None = None
+
+    def record(self, name, kind, at, status, detail=""):
+        self._done.add((kind, at))
+        self._now = at
+        if status != "started":
+            self.events.append((at, kind, status, detail))
+
+    def status(self, name, kind, at):
+        return "done" if (kind, at) in self._done else None
+
+    def amend(self, name, kind, at, detail):
+        for i in range(len(self.events) - 1, -1, -1):
+            if self.events[i][:2] == (at, kind):
+                before = self.events[i]
+                said = f"{before[3]}; {detail}" if before[3] else detail
+                self.events[i] = (*before[:3], said)
+                return
+
+    def add_order(self, name, order, status, detail=""):
+        self.orders.append((order, status, detail))
+
+    def update_order(self, id, status, filled, price, detail=""):
+        pass  # the fills say it all
+
+    def add_fills(self, name, fills):
+        self.fills += fills
+
+    def add_equity(self, name, marks):
+        self.marks |= dict(marks)
+
+    def equity(self, name) -> pd.Series:
+        index = pd.DatetimeIndex(list(self.marks), tz="UTC").as_unit("us")
+        return pd.Series(list(self.marks.values()), index=index, dtype=float)
+
+    def get(self, name, key, default=None):
+        return json.loads(self._state[key]) if key in self._state else default
+
+    def set(self, name, key, value):
+        if key == "targets":
+            self.targets.append((self._now, value))
+        else:
+            self._state[key] = json.dumps(value)  # a model may remember only what this can hold

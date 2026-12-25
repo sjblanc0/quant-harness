@@ -115,6 +115,8 @@ class Exported(Model):
         self.connect, self.symbols, self.cal = connect, set(symbols), cal
         self.when = read_schedule(first.decide)
         self.period: tuple[pd.Timestamp, pd.Timestamp] | None = None
+        self._names: dict[tuple, tuple] = {}
+        self._decided: dict[Any, tuple] = {}  # in a backtest, which decides everything twice
         self._pipes: dict[str, Pipes] = {}  # versions that need the same data share it
 
     def load(self, fitted: bytes) -> Loaded:
@@ -139,7 +141,7 @@ class Exported(Model):
         return fitted.when if fitted else self.when
 
     def prepare(self, start: pd.Timestamp, end: pd.Timestamp) -> None:
-        self.period, self._pipes = (start, end), {}
+        self.period, self._pipes, self._decided = (start, end), {}, {}
         if self.trainer:
             self.trainer.replaying = True
 
@@ -153,6 +155,22 @@ class Exported(Model):
             raise StaleData(f"nothing has arrived for {', '.join(late)}")
 
     def decide(self, ctx: Context) -> dict[str, float] | None:
+        """What the model says, or said: without a look at the portfolio, higher costs change
+        nothing about its decisions."""
+        if not self.period or ctx.fitted.pipes.needs_portfolio:
+            return self._decide(ctx)
+        if ctx.now not in self._decided:
+            weights = self._decide(ctx)
+            memory = ctx.state.get("memory")
+            symbols = () if weights is None else tuple(weights)
+            symbols = self._names.setdefault(symbols, symbols)
+            values = None if weights is None else np.fromiter(weights.values(), float)
+            self._decided[ctx.now] = symbols, values, memory, ctx.note
+            return weights
+        symbols, values, ctx.state["memory"], ctx.note = self._decided[ctx.now]
+        return None if values is None else dict(zip(symbols, values.tolist(), strict=True))
+
+    def _decide(self, ctx: Context) -> dict[str, float] | None:
         if self._flat(ctx):
             ctx.note = f"flat from {ctx.fitted.model.flat_from}"
             return {}

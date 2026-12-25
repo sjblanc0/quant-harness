@@ -38,6 +38,12 @@ class Calendar:
         return self._cal.schedule[["open", "close"]]
 
     @cached_property
+    def _by_session(self) -> dict[pd.Timestamp, tuple[pd.Timestamp, pd.Timestamp]]:
+        """The same to look up: a long backtest asks for these a hundred thousand times."""
+        hours = self._hours
+        return dict(zip(hours.index, zip(hours["open"], hours["close"], strict=True), strict=True))
+
+    @cached_property
     def per_year(self) -> int:
         """Sessions in a typical year: 252 for US stocks, 365 for a market that never closes."""
         return round(len(self._hours.loc["2010":"2019"]) / 10)
@@ -48,13 +54,17 @@ class Calendar:
         return self._hours.loc[lo.normalize() : hi.normalize()]
 
     def hours(self, session: pd.Timestamp) -> tuple[pd.Timestamp, pd.Timestamp]:
-        row = self._hours.loc[session]
-        return row["open"], row["close"]
+        return self._by_session[session]
 
     def closes_at(self, time: pd.Timestamp) -> pd.Timestamp:
         """End of the session in progress, or of the latest one. Knows about half days."""
         i = self._hours["open"].searchsorted(time, side="right") - 1
         return self._hours["close"].iat[max(i, 0)]
+
+    def hours_at(self, time: pd.Timestamp) -> tuple[pd.Timestamp, pd.Timestamp]:
+        """The session in progress, or the latest one."""
+        i = max(self._hours["open"].searchsorted(time, side="right") - 1, 0)
+        return self._hours["open"].iat[i], self._hours["close"].iat[i]
 
     def index_of(self, time: pd.Timestamp) -> int:
         """The number of the session in progress, or of the latest one."""

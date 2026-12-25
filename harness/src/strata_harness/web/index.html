@@ -39,6 +39,9 @@ td.wrap{white-space:normal;min-width:220px}
 .wide th:first-child{position:sticky;left:0;background:var(--surface);padding-right:16px}
 svg{display:block;width:100%}
 svg text{fill:var(--ink2);font-size:11px;font-variant-numeric:tabular-nums}
+nav{display:inline-flex;gap:2px;border:1px solid var(--axis);border-radius:8px;padding:2px}
+nav a{text-decoration:none;font-size:13px;padding:4px 12px;border-radius:6px;color:var(--ink2)}
+nav a[aria-current=page]{background:var(--ink);color:var(--surface)}
 .home{display:grid;grid-template-columns:320px minmax(0,1fr);gap:16px;align-items:start}
 .side{padding:14px 8px}.side .bar{margin:0 8px 10px}
 .list{margin:0;padding:0;list-style:none;max-height:calc(100vh - 230px);overflow-y:auto}
@@ -87,6 +90,7 @@ const money = missing(v => v.toLocaleString("en-US", {maximumFractionDigits: 0})
 const qty = missing(v => (+v.toFixed(4)).toLocaleString("en-US", {maximumFractionDigits: 4}));
 const zone = UI.timezone === "local" ? {} : {timeZone: UI.timezone};
 const time = missing(v => new Date(v).toLocaleString([], {...zone, ...(zone.timeZone && {timeZoneName: "short"}), month: "short", day: "numeric", hour: "2-digit", minute: "2-digit"}));
+const dated = v => new Date(v).toLocaleString([], {...zone, year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit"});
 const sign = v => v == null || Math.abs(v) < 5e-4 ? "" : v > 0 ? "good" : "bad";
 
 /* [label, format, sort direction] */
@@ -94,22 +98,28 @@ const METRICS = {
   sharpe: ["Sharpe", num, -1], total_return: ["Return", pct, -1], cagr: ["CAGR", pct, -1],
   max_drawdown: ["Max drawdown", pct, -1], volatility: ["Volatility", pct, 1], hit_rate: ["Hit rate", pct, -1],
 };
+/* Backtests also run at twice the costs. */
+const TESTED = {...METRICS, sharpe_2x: ["Sharpe at 2x costs", num, -1], turnover: ["Turnover a year", missing(v => v.toFixed(1) + "x"), 1]};
 const PERIODS = {year: "Year", quarter: "Quarter", month: "Month", week: "Week"};
 const TOPS = [5, 10, 20, 50, 100];
 
 /* ---------- state lives in the URL */
-const DEFAULTS = {rank: UI.rank_by, top: String(UI.top), mode: "all", source: "", by: "month", metrics: "total_return", view: "charts", log: "events"};
-let state, name;
+const DEFAULTS = {rank: UI.rank_by, top: String(UI.top), mode: "all", source: "", by: "month", metrics: "total_return", view: "charts", log: "events", of: "all"};
+const PLACES = {deployments: "/", backtests: "/backtests"};
+let state, name, page;
 function readUrl() {
   state = {...DEFAULTS, ...Object.fromEntries(new URLSearchParams(location.search))};
-  name = location.pathname.startsWith("/d/") ? decodeURIComponent(location.pathname.slice(3)) : "";
+  const [, first, second = ""] = location.pathname.split("/");
+  page = {d: "deployment", b: "backtest", backtests: "backtests"}[first] ?? "deployments";
+  name = decodeURIComponent(second);
 }
+const here = () => location.pathname;
 function link(target, changes = {}) {
   const changed = Object.entries({...state, ...changes}).filter(([k, v]) => k in DEFAULTS && v !== DEFAULTS[k]);
   const query = new URLSearchParams(changed).toString();
-  return (target ? "/d/" + encodeURIComponent(target) : "/") + (query ? "?" + query : "");
+  return target + (query ? "?" + query : "");
 }
-function set(changes) { Object.assign(state, changes); history.replaceState(null, "", link(name)); render(); }
+function set(changes) { Object.assign(state, changes); history.replaceState(null, "", link(here())); render(); }
 function go(url) { history.pushState(null, "", url); readUrl(); data = null; $("view").replaceChildren(); load(); scrollTo(0, 0); }
 addEventListener("popstate", () => { readUrl(); data = null; load(); });
 addEventListener("click", e => {
@@ -117,6 +127,9 @@ addEventListener("click", e => {
   if (!a || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
   e.preventDefault(); go(a.getAttribute("href"));
 });
+
+const toDeployment = (n, changes) => link("/d/" + encodeURIComponent(n), changes);
+const toBacktest = (id, changes) => link("/b/" + encodeURIComponent(id), changes);
 
 /* ---------- controls */
 const field = (label, control) => el("label", {className: "field"}, label, control);
@@ -165,7 +178,7 @@ function lineChart(lines, {height = 340, format = v => v.toFixed(3), focus = () 
       const d = Math.abs(geo.Y(l.v[i]) - y); if (!best || d < best.d) best = {l, i, d}; }
     return best && (lines.length === 1 || best.d < 24) ? best : null;
   };
-  box.onpointermove = e => { const b = nearest(e); box.style.cursor = b && onclick ? "pointer" : ""; if (!b) return hideTip(); onhover?.(b.l.name); tip(e, `${b.l.name}  ${new Date(b.l.t[b.i]).toLocaleDateString([], zone)}  ${format(b.l.v[b.i])}`); };
+  box.onpointermove = e => { const b = nearest(e); box.style.cursor = b && onclick ? "pointer" : ""; if (!b) return hideTip(); onhover?.(b.l.name); tip(e, `${b.l.label ?? b.l.name}  ${new Date(b.l.t[b.i]).toLocaleDateString([], zone)}  ${format(b.l.v[b.i])}`); };
   box.onpointerleave = hideTip; box.onclick = e => { const b = nearest(e); if (b) onclick?.(b.l.name); };
   charts.push(draw); return box;
 }
@@ -187,6 +200,9 @@ const redraw = () => charts.forEach(d => d());
 let resizing; addEventListener("resize", () => { clearTimeout(resizing); resizing = setTimeout(redraw, 100); });
 
 /* ---------- overview */
+const tabs = () => el("nav", {"aria-label": "Pages"}, Object.entries({deployments: "Deployments", backtests: "Backtests"}).map(([k, text]) =>
+  el("a", {href: link(PLACES[k]), textContent: text, "aria-current": String(page === k ? "page" : false)})));
+const running = () => el("span", {className: "sub good", id: "daemon", textContent: "● Daemon running"});
 const tag = mode => el("span", {className: "tag " + mode, textContent: mode.toUpperCase()});
 function stateOf(d) {
   if (d.halted) return ["Halted: " + d.halted, "bad"];
@@ -197,51 +213,93 @@ function stateOf(d) {
 let focused = "";
 function overview() {
   document.title = UI.title || "Strata";
-  const [label, format, dir] = METRICS[state.rank], shown = data.deployments.filter(d => state.mode === "all" || d.mode === state.mode);
-  const value = d => d.metrics[state.rank], ranked = [...shown].sort((a, b) => (value(a) == null) - (value(b) == null) || dir * (value(a) - value(b)) || a.name.localeCompare(b.name));
+  const rank = METRICS[state.rank] ? state.rank : DEFAULTS.rank, [, format, dir] = METRICS[rank], shown = data.deployments.filter(d => state.mode === "all" || d.mode === state.mode);
+  const value = d => d.metrics[rank], ranked = [...shown].sort((a, b) => (value(a) == null) - (value(b) == null) || dir * (value(a) - value(b)) || a.name.localeCompare(b.name));
   const top = +state.top, drawn = ranked.slice(0, top).filter(d => d.curve.t.length > 1);
   if (!shown.some(d => d.name === focused)) focused = ranked[0]?.name ?? "";
   const focus = n => { if (n === focused) return; focused = n; document.querySelectorAll(".row").forEach(r => r.classList.toggle("on", r.dataset.name === n)); redraw(); };
-  const row = (d, i) => { const a = el("a", {className: "row" + (d.name === focused ? " on" : ""), href: link(d.name), title: d.name, onpointerenter: () => focus(d.name), onfocus: () => focus(d.name)}, el("span", {className: "sub", textContent: i + 1}), el("span", {}, d.name, " ", d.mode === "live" ? tag("live") : null), el("b", {textContent: format(value(d))})); a.dataset.name = d.name; return el("li", {}, a); };
+  const row = (d, i) => { const a = el("a", {className: "row" + (d.name === focused ? " on" : ""), href: toDeployment(d.name), title: d.name, onpointerenter: () => focus(d.name), onfocus: () => focus(d.name)}, el("span", {className: "sub", textContent: i + 1}), el("span", {}, d.name, " ", d.mode === "live" ? tag("live") : null), el("b", {textContent: format(value(d))})); a.dataset.name = d.name; return el("li", {}, a); };
   const list = el("ul", {className: "list"}, ranked.flatMap((d, i) => i === top ? [el("li", {className: "divider", textContent: "Not charted"}), row(d, i)] : [row(d, i)]));
-  $("top").replaceChildren(el("h1", {textContent: UI.title || data.workspace}), el("span", {className: "sub good", id: "daemon", textContent: "● Daemon running"}));
+  $("top").replaceChildren(el("h1", {textContent: UI.title || data.workspace}), tabs(), running());
   $("view").replaceChildren(
     el("div", {className: "home"},
       el("section", {className: "card side"}, el("div", {className: "bar"},
         group("Show", segmented([["all", "All"], ["paper", "Paper"], ["live", "Live"]], state.mode, mode => set({mode}))),
-        field("Rank by", select(Object.entries(METRICS).map(([k, [l]]) => [k, l]), state.rank, rank => set({rank})))), list),
+        field("Rank by", select(Object.entries(METRICS).map(([k, [l]]) => [k, l]), rank, rank => set({rank})))), list),
       card("Growth since each start", el("label", {className: "inline sub"}, "Top N", select(TOPS.map(n => [String(n), n]), state.top, v => set({top: v}))),
-        drawn.length ? lineChart(drawn.map(d => ({name: d.name, ...d.curve})), {focus: () => focused, onhover: focus, onclick: n => go(link(n))}) : el("p", {className: "note", textContent: shown.length ? "No equity history yet. It appears once a deployment has run through a bar." : "No deployments here. Add a file to deployments/."}))),
+        drawn.length ? lineChart(drawn.map(d => ({name: d.name, ...d.curve})), {focus: () => focused, onhover: focus, onclick: n => go(toDeployment(n))}) : el("p", {className: "note", textContent: shown.length ? "No equity history yet. It appears once a deployment has run through a bar." : "No deployments here. Add a file to deployments/."}))),
     card("Deployments", null, table(["Name", ["Mode", "l"], "Equity", "Today", "Return", "Sharpe", "Max drawdown", ["Next decision", "l"], ["State", "l"]], ranked.map(d => { const [text, cls] = stateOf(d);
-      return [el("td", {}, el("a", {href: link(d.name), textContent: d.name})), el("td", {className: "l"}, tag(d.mode)), td(money(d.equity)), td(pct(d.today), sign(d.today)), td(pct(d.metrics.total_return)), td(num(d.metrics.sharpe)), td(pct(d.metrics.max_drawdown)), td(time(d.next), "l"), td(text, "l wrap " + cls)]; }))));
+      return [el("td", {}, el("a", {href: toDeployment(d.name), textContent: d.name})), el("td", {className: "l"}, tag(d.mode)), td(money(d.equity)), td(pct(d.today), sign(d.today)), td(pct(d.metrics.total_return)), td(num(d.metrics.sharpe)), td(pct(d.metrics.max_drawdown)), td(time(d.next), "l"), td(text, "l wrap " + cls)]; }))));
+}
+
+/* ---------- all backtests */
+function backtests() {
+  document.title = "Backtests"; const names = [...new Set(data.backtests.map(r => r.name))].sort(), of = names.includes(state.of) ? state.of : "all";
+  const rank = TESTED[state.rank] ? state.rank : DEFAULTS.rank, [, format, dir] = TESTED[rank], shown = data.backtests.filter(r => of === "all" || r.name === of);
+  const value = r => r.metrics[rank], ranked = [...shown].sort((a, b) => (value(a) == null) - (value(b) == null) || dir * (value(a) - value(b)) || b.created.localeCompare(a.created));
+  const top = +state.top, drawn = ranked.slice(0, top).filter(r => r.curve.t.length > 1), called = r => `${r.name}, ${time(r.created)}`;
+  if (!shown.some(r => r.id === focused)) focused = ranked[0]?.id ?? "";
+  const focus = id => { if (id === focused) return; focused = id; document.querySelectorAll(".row").forEach(r => r.classList.toggle("on", r.dataset.name === id)); redraw(); };
+  const row = (r, i) => { const a = el("a", {className: "row" + (r.id === focused ? " on" : ""), href: toBacktest(r.id), title: r.note || r.id, onpointerenter: () => focus(r.id), onfocus: () => focus(r.id)}, el("span", {className: "sub", textContent: i + 1}), el("span", {}, r.name, el("span", {className: "sub", textContent: " " + (r.note || time(r.created))})), el("b", {textContent: format(value(r))})); a.dataset.name = r.id; return el("li", {}, a); };
+  const list = el("ul", {className: "list"}, ranked.flatMap((r, i) => i === top ? [el("li", {className: "divider", textContent: "Not charted"}), row(r, i)] : [row(r, i)]));
+  $("top").replaceChildren(el("h1", {textContent: UI.title || data.workspace}), tabs(), running());
+  if (!data.backtests.length) return $("view").replaceChildren(card("No backtests yet", null, el("p", {className: "note", textContent: "Run one with: strata backtest NAME"})));
+  $("view").replaceChildren(
+    el("div", {className: "home"},
+      el("section", {className: "card side"}, el("div", {className: "bar"},
+        field("Show", select([["all", "All"], ...names.map(n => [n, n])], of, of => set({of}))),
+        field("Rank by", select(Object.entries(TESTED).map(([k, [l]]) => [k, l]), rank, rank => set({rank})))), list),
+      card("Growth since each start", el("label", {className: "inline sub"}, "Top N", select(TOPS.map(n => [String(n), n]), state.top, v => set({top: v}))),
+        lineChart(drawn.map(r => ({name: r.id, label: r.note || called(r), ...r.curve})), {focus: () => focused, onhover: focus, onclick: id => go(toBacktest(id))}))),
+    card("Backtests", null, table(["Name", ["Run", "l"], ["From", "l"], ["To", "l"], ...Object.values(TESTED).map(m => m[0]), ["Model", "l"], ["Note", "l"]], ranked.map(r =>
+      [el("td", {}, el("a", {href: toBacktest(r.id), textContent: r.name})), td(time(r.created), "l"), td(r.start, "l"), td(r.end, "l"), ...Object.entries(TESTED).map(([k, [, f]]) => td(f(r.metrics[k]))), td(r.model ?? "", "l"), td(r.note, "l wrap")]))));
+}
+
+/* ---------- one backtest */
+const stat = (label, value, c = "") => el("div", {}, el("span", {className: "sub", textContent: label}), el("b", {textContent: value, className: c}));
+const drawdown = c => { let peak = 0; return c.v.map(v => { peak = Math.max(peak, v); return v / peak - 1; }); };
+function backtest() {
+  document.title = data.name + ", backtest"; const flat = (o, at = "") => Object.entries(o).flatMap(([k, v]) => v && typeof v === "object" && !Array.isArray(v) ? flat(v, at + k + ".") : [[at + k, String(v)]]);
+  const facts = [["Model", data.model], ["Symbols", data.symbols], ["Calendar", data.calendar], ["Took", data.seconds == null ? null : data.seconds + " s"], ...flat(data.settings ?? {})].filter(([, v]) => v != null);
+  $("top").replaceChildren(el("a", {href: link("/backtests"), textContent: "← Backtests"}), el("h1", {textContent: data.name}), tag("backtest"), el("span", {className: "sub", textContent: [data.note, "run " + time(data.created)].filter(Boolean).join(" · ")}));
+  const none = text => el("p", {className: "note", textContent: text}), picks = Object.entries(data.targets).sort((a, b) => b[1] - a[1]);
+  $("view").replaceChildren(
+    card(`${data.start} to ${data.end}`, data.halted ? el("span", {className: "sub bad", textContent: "Halted: " + data.halted}) : null,
+      el("div", {className: "stats"}, Object.entries(TESTED).map(([k, [l, f]]) => stat(l, f(data.metrics[k]))), stat("Days", data.metrics.days), stat("Fills", qty(data.fills))),
+      ...(data.curve.t.length > 1 ? [el("h3", {textContent: "Growth"}), lineChart([{name: "Backtest", ...data.curve}]), el("h3", {textContent: "Drawdown"}), lineChart([{name: "Drawdown", t: data.curve.t, v: drawdown(data.curve)}], {height: 160, format: pct})] : [])),
+    periods(data, Object.fromEntries(Object.entries(TESTED).filter(([k]) => k !== "turnover"))),
+    el("div", {className: "two tall"},
+      card("Last target weights", el("span", {className: "sub", textContent: data.decided ? dated(data.decided) : ""}), picks.length ? table(["Symbol", "Weight"], picks.map(([s, w]) => [td(s), td(pct(w))])) : none("Flat.")),
+      card("Last trades", null, data.trades.length ? table([["Time", "l"], ["Symbol", "l"], "Shares", "Price", "Cost"], data.trades.map(f => [td(dated(f.time), "l"), td(f.symbol, "l"), td(qty(f.qty)), td(num(f.price)), td(num(f.cost))])) : none("It never traded.")),
+      card("Settings", null, table([["Setting", "l"], ["Value", "l"]], facts.map(([k, v]) => [td(k, "l"), td(v, "l wrap")]))),
+      card("Refits and decisions without trades", null, data.events.length ? table([["Time", "l"], ["Event", "l"], ["Result", "l"], ["Detail", "l"]], data.events.map(e => [td(dated(e.time), "l"), td(e.kind, "l"), td(e.status, "l"), td(e.detail, "l wrap")])) : none("None."))));
 }
 
 /* ---------- one deployment */
 function deployment() {
   document.title = data.name; const sources = Object.keys(data.series), source = sources.includes(state.source) ? state.source : sources[0], s = data.series[source], [status, cls] = stateOf(data);
   const title = {paper: "Paper", live: "Live", backtest: "Backtest"};
-  $("top").replaceChildren(el("a", {href: link("", {source: ""}), textContent: "← All"}), el("h1", {textContent: data.name}), tag(data.mode), el("span", {className: "sub", textContent: [data.model, data.schedule, data.refit && "refits " + data.refit].filter(Boolean).join(" · ")}));
-  const stat = (label, value, c = "") => el("div", {}, el("span", {className: "sub", textContent: label}), el("b", {textContent: value, className: c}));
-  const drawdown = c => { let peak = 0; return c.v.map(v => { peak = Math.max(peak, v); return v / peak - 1; }); };
+  $("top").replaceChildren(el("a", {href: link("/", {source: ""}), textContent: "← Deployments"}), el("h1", {textContent: data.name}), tag(data.mode), el("span", {className: "sub", textContent: [data.model, data.schedule, data.refit && "refits " + data.refit].filter(Boolean).join(" · ")}));
   $("view").replaceChildren(
     card("Now", el("span", {className: "sub " + cls, textContent: status}), el("div", {className: "stats"}, stat("Equity", money(data.equity)), stat("Today", pct(data.today), sign(data.today)), stat("Next decision", time(data.next)), stat("Last fit", data.refit ? time(data.fitted) : "Not needed"))),
     ...(s ? [
       card("Performance", sources.length > 1 ? segmented(sources.map(k => [k, title[k]]), source, v => set({source: v})) : el("span", {className: "sub", textContent: title[source]}),
-        table(["Record", "From", "To", "Days", ...Object.values(METRICS).map(m => m[0]), "Sharpe at 2x costs"], sources.map(k => { const x = data.series[k]; return [td(title[k]), td(x.start.slice(0, 10)), td(x.end.slice(0, 10)), td(x.metrics.days), ...Object.entries(METRICS).map(([m, [, f]]) => td(f(x.metrics[m]))), td(num(x.sharpe_2x))]; })),
+        table(["Record", "From", "To", "Days", ...Object.values(METRICS).map(m => m[0]), "Sharpe at 2x costs"], sources.map(k => { const x = data.series[k]; return [td(title[k]), td(x.start.slice(0, 10)), td(x.end.slice(0, 10)), td(x.metrics.days), ...Object.entries(METRICS).map(([m, [, f]]) => td(f(x.metrics[m]))), td(num(x.metrics.sharpe_2x))]; })),
+        data.series.backtest ? el("p", {className: "note"}, el("a", {href: toBacktest(data.series.backtest.id), textContent: "Open the latest backtest"}), " · ", el("a", {href: link("/backtests", {of: data.name}), textContent: "All backtests of " + data.name})) : null,
         el("h3", {textContent: `Growth, ${title[source].toLowerCase()}`}), s.curve.t.length > 1 ? lineChart([{name: title[source], ...s.curve}]) : el("p", {className: "note", textContent: "One reading so far."}),
         ...(s.curve.t.length > 1 ? [el("h3", {textContent: "Drawdown"}), lineChart([{name: "Drawdown", t: s.curve.t, v: drawdown(s.curve)}], {height: 160, format: pct})] : [])),
       periods(s)] : []),
     el("div", {className: "two tall"}, holdings(), activity()));
 }
-function periods(s) {
-  const rows = s.breakdowns[state.by], picked = state.metrics.split(",").filter(k => METRICS[k]), names = rows.map(r => r.period);
+function periods(s, metrics = METRICS) {
+  const rows = s.breakdowns[state.by], picked = state.metrics.split(",").filter(k => metrics[k]), names = rows.map(r => r.period);
   const toggle = k => set({metrics: (picked.includes(k) ? picked.filter(p => p !== k) : [...picked, k]).join(",") || "none"});
-  const shown = Object.keys(METRICS).filter(k => picked.includes(k));
+  const shown = Object.keys(metrics).filter(k => picked.includes(k));
   const body = !shown.length ? [el("p", {className: "note", textContent: "Pick at least one metric."})] : state.view === "table"
-    ? [table(["Metric", ...names], [...shown.map(k => [el("th", {textContent: METRICS[k][0]}), ...rows.map(r => td(METRICS[k][1](r[k])))]), [el("th", {textContent: "Days"}), ...rows.map(r => td(r.days))]], "wide")]
-    : shown.flatMap(k => { const title = `${METRICS[k][0]} by ${PERIODS[state.by].toLowerCase()}`; return [el("h3", {textContent: title}), barChart(names, rows.map(r => r[k]), METRICS[k][1], title)]; });
+    ? [table(["Metric", ...names], [...shown.map(k => [el("th", {textContent: metrics[k][0]}), ...rows.map(r => td(metrics[k][1](r[k])))]), [el("th", {textContent: "Days"}), ...rows.map(r => td(r.days))]], "wide")]
+    : shown.flatMap(k => { const title = `${metrics[k][0]} by ${PERIODS[state.by].toLowerCase()}`; return [el("h3", {textContent: title}), barChart(names, rows.map(r => r[k]), metrics[k][1], title)]; });
   return card("Breakdown", null, el("div", {className: "bar"},
-    group("Metrics (pick any)", el("span", {className: "picks"}, Object.entries(METRICS).map(([k, [l]]) => el("button", {type: "button", textContent: l, "aria-pressed": String(picked.includes(k)), onclick: () => toggle(k)})))),
+    group("Metrics (pick any)", el("span", {className: "picks"}, Object.entries(metrics).map(([k, [l]]) => el("button", {type: "button", textContent: l, "aria-pressed": String(picked.includes(k)), onclick: () => toggle(k)})))),
     group("Group by", segmented(Object.entries(PERIODS), state.by, by => set({by}))),
     group("View", segmented([["charts", "Charts"], ["table", "Table"]], state.view, view => set({view})))), ...body);
 }
@@ -252,7 +310,7 @@ function holdings() {
 function activity() {
   const views = {
     events: [[["Time", "l"], ["Event", "l"], ["Result", "l"], ["Detail", "l"]], e => [td(time(e.at), "l"), td(e.kind, "l"), td(e.status, "l " + (["failed", "rejected", "missed", "interrupted", "halted"].includes(e.status) ? "bad" : "")), td(e.detail, "l wrap")]],
-    orders: [[["Time", "l"], ["Symbol", "l"], "Shares", "Sized at", ["Status", "l"]], o => [td(time(o.at), "l"), td(o.symbol, "l"), td(qty(o.qty)), td(num(o.price)), td([o.status, o.detail].filter(Boolean).join(": "), "l" + (o.status === "rejected" ? " bad" : ""))]],
+    orders: [[["Time", "l"], ["Symbol", "l"], ["Kind", "l"], "Shares", "Decided at", "Filled at", "Shortfall, bps", ["Status", "l"]], o => [td(time(o.at), "l"), td(o.symbol, "l"), td(o.kind ?? "market", "l"), td(qty(o.qty)), td(num(o.price)), td(num(o.filled_price)), td(o.shortfall == null ? "–" : o.shortfall.toFixed(1)), td([o.status, o.detail].filter(Boolean).join(": "), "l" + (o.status === "rejected" ? " bad" : ""))]],
     fills: [[["Time", "l"], ["Symbol", "l"], "Shares", "Price", "Cost"], f => [td(time(f.at), "l"), td(f.symbol, "l"), td(qty(f.qty)), td(num(f.price)), td(num(f.cost))]],
   }, [heads, row] = views[state.log] ?? views.events, rows = data[state.log] ?? [];
   return card("Activity", segmented(Object.keys(views).map(k => [k, k[0].toUpperCase() + k.slice(1)]), state.log, log => set({log})), rows.length ? table(heads, rows.map(row)) : el("p", {className: "note", textContent: `No ${state.log} yet.`}));
@@ -260,11 +318,11 @@ function activity() {
 
 /* ---------- loading */
 let data = null, seen = "", asked = 0;
-function render() { charts = []; hideTip(); const scroll = document.querySelector(".list")?.scrollTop; name ? deployment() : overview(); redraw(); const list = document.querySelector(".list"); if (list && scroll) list.scrollTop = scroll; }
+function render() { charts = []; hideTip(); const scroll = document.querySelector(".list")?.scrollTop; ({deployments: overview, deployment, backtests, backtest})[page](); redraw(); const list = document.querySelector(".list"); if (list && scroll) list.scrollTop = scroll; }
 async function load() {
   const mine = ++asked;
   try {
-    const answer = await fetch(name ? "/api/deployment?name=" + encodeURIComponent(name) : "/api/overview"), text = await answer.text();
+    const answer = await fetch({deployments: "/api/overview", deployment: "/api/deployment?name=", backtests: "/api/backtests", backtest: "/api/backtest?id="}[page] + encodeURIComponent(name)), text = await answer.text();
     if (mine !== asked) return;
     if (!answer.ok) throw Error(JSON.parse(text).error);
     if (data && text === seen) return;  // nothing changed: leave the page, and any open menu, alone
@@ -274,7 +332,7 @@ async function load() {
     if (data) {  // keep what is shown, but say that it is old
       seen = ""; $("daemon")?.remove();
       $("top").append(el("span", {className: "sub bad", id: "daemon", textContent: "○ Not updating: " + (problem instanceof TypeError ? "the daemon cannot be reached" : problem.message)}));
-    } else { $("top").replaceChildren(el("a", {href: "/", textContent: "← All"})); $("view").replaceChildren(card("Could not load this page", null, el("p", {className: "bad", textContent: problem.message}))); }
+    } else { $("top").replaceChildren(el("a", {href: page === "backtest" ? "/backtests" : "/", textContent: "← All"})); $("view").replaceChildren(card("Could not load this page", null, el("p", {className: "bad", textContent: problem.message}))); }
   }
 }
 readUrl(); load(); setInterval(() => { if (!document.hidden && document.activeElement?.tagName !== "SELECT") load(); }, UI.refresh * 1000);

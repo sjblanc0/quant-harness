@@ -10,10 +10,12 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
+import numpy as np
 import pandas as pd
 
-from .broker import Account, Broker, Order, OrderRejected
+from .broker import Account, Activity, Broker
 from .data import Market, StaleData
+from .execution import Execution, Executor, Trade
 from .model import Context, Model, NoNewModel, Targets
 from .schedule import Schedule
 from .store import Store
@@ -48,32 +50,44 @@ class Limits:
 
 def clean_targets(targets: Targets, prices: pd.Series) -> pd.Series:
     """A finite weight for every symbol, or an error saying what is wrong."""
-    raw = pd.Series(targets, dtype=float)
+    named = list(targets.items())
+    index = pd.Index([symbol for symbol, _ in named], dtype=object)
+    raw = pd.Series([weight for _, weight in named], index=index, dtype=float)
     if unknown := sorted(set(raw.index) - set(prices.index)):
         raise ValueError(f"targets for symbols this deployment does not trade: {unknown}")
-    if bad := [s for s, w in raw.items() if not math.isfinite(w)]:
+    if bad := list(raw.index[~np.isfinite(raw.to_numpy())]):
         raise ValueError(f"targets are not finite for {bad}")
-    if unpriced := [s for s, w in raw.items() if w and not math.isfinite(prices[s])]:
+    if unpriced := list(raw.index[(raw != 0) & ~np.isfinite(prices.reindex(raw.index))]):
         raise ValueError(f"no price for {unpriced}")
     return raw.reindex(prices.index).fillna(0.0)
 
 
 def plan_orders(
     weights: pd.Series, prices: pd.Series, account: Account, broker: Broker, limits: Limits
-) -> list[tuple[str, float]]:
+) -> list[Trade]:
     """The trades that take the account to its target weights, sells first."""
-    trades = []
-    for symbol, weight in weights.items():
-        held, price = account.positions.get(symbol, 0.0), prices[symbol]
+    trades, whole = [], not broker.fractional
+    whole_shorts = whole or not getattr(broker, "fractional_shorts", True)
+    priced = zip(
+        weights.index, weights.tolist(), prices.reindex(weights.index).tolist(), strict=True
+    )
+    for symbol, weight, price in priced:
+        held = account.positions.get(symbol, 0.0)
         want = weight * account.equity / price if weight else 0.0
-        if not broker.fractional:
+        if whole or (whole_shorts and want < 0):
             want = float(math.trunc(want))
+        first, then = want - held, 0.0
+        if not first or (want and abs(first * price) < limits.min_order):
+            continue
         if not broker.can_flip and held * want < 0:
-            want = 0.0  # close now; the next decision opens the other side
-        change = want - held
-        if change and (want == 0 or abs(change * price) >= limits.min_order):
-            trades.append((symbol, change))
-    return sorted(trades, key=lambda t: t[1] > 0)
+            first, then = -held, want  # close one side, and only then open the other
+        shares = (whole_shorts if held < 0 or not held and want < 0 else whole, whole_shorts)
+        trades.append(Trade(symbol, first, then, shares))
+    return sorted(trades, key=lambda t: t.first > 0)
+
+
+def _count(orders: int, refused: int) -> str:
+    return f"{orders} orders" + (f", {refused} rejected" if refused else "")
 
 
 class _Training:
@@ -107,6 +121,7 @@ class Engine:
         strict: bool = False,
         keep: int = 5,
         record: int = 0,
+        execution: Execution | None = None,
     ):
         self.key, self.model, self.market = key, model, market
         self.broker, self.store, self.limits = broker, store, limits or Limits()
@@ -117,6 +132,8 @@ class Engine:
         self._recording: Any = None
         self.fitted, self.version = None, None
         self._training: _Training | None = None
+        self.executor = Executor(self, execution or Execution())
+        self.executor.style.check(broker, market.source.freq)
 
     @property
     def when(self) -> Schedule:
@@ -132,6 +149,7 @@ class Engine:
         self.store.mark_interrupted(self.key)
         if saved := self.store.get(self.key, "broker"):
             self.broker.restore(saved)
+        self.executor.restore()
         if self.store.get(self.key, "cursor") is None:
             self.store.set(self.key, "cursor", now.isoformat())
         self._load_active()
@@ -148,7 +166,17 @@ class Engine:
         """
         now = clock()
         cursor = pd.Timestamp(self.store.get(self.key, "cursor"))
+        working, simulated = self.executor, self.executor.simulated
+        looked = False
+        if not simulated:  # none of this may depend on whether new data can be had
+            self.obey(now)
+            idle = not self.events(cursor, now)  # else new targets replace what is open
+            if idle and (working.flattening or not self.halted):
+                working.pump(now)
+                looked = True
         self._refresh(now, cursor)
+        if simulated:
+            self.obey(now)
         self._finish_training()
         if self.model.refit and not self._training:
             wanted = self.store.get(self.key, "refit")  # by hand, or after a crash
@@ -159,7 +187,18 @@ class Engine:
         if due:
             self.market.load_tables()  # they may have changed since the last bar
         last_fit = max((at for kind, at in due if kind == "fit"), default=None)
-        for kind, at in due:
+        while due or (simulated and working.next and working.next <= now):
+            at = working.next if simulated else None
+            if at and at <= now and (not due or at <= due[0][1]):
+                self.sync(at)
+                try:
+                    self.market.require_fresh(at)  # did the orders fill until then?
+                except StaleData:
+                    if clock() - at <= self.grace:
+                        return False
+                working.pump(at)
+                continue
+            kind, at = due.pop(0)
             self.sync(at)  # the account must be as of the event, not as of now
             late = clock() - at > self.grace
             if kind == "fit" and at != last_fit:
@@ -175,6 +214,8 @@ class Engine:
                         self.model.ready(self._context(at, fitted=self.fitted))
                 except StaleData as problem:
                     if not late:
+                        if not simulated:
+                            working.pump(clock())
                         return False  # still due: the next call tries again
                     self.store.record(self.key, kind, at, "failed", str(problem))
                 else:
@@ -184,7 +225,33 @@ class Engine:
                         self.step(kind, at)
             self.store.set(self.key, "cursor", at.isoformat())
         self.sync(now)
+        if not looked:
+            working.pump(now, act=not simulated)
         return True
+
+    def obey(self, now: pd.Timestamp) -> None:
+        """Do what was asked for by hand: cancel the open orders, or close all positions."""
+        command = self.store.get(self.key, "command")
+        if not command:
+            return
+        self.store.record(self.key, command, now, "started")
+        self.broker_sync(now)
+        waiting = self.executor.stop()
+        detail = "open orders cancelled"
+        if command == "flatten":
+            bars = self.market.bars
+            prices = {} if bars is None else bars.close.ffill().iloc[-1].dropna().to_dict()
+            held = self.broker.account().positions
+            trades = [Trade(s, -q) for s, q in held.items() if q and s not in waiting]
+            sent, refused = self.executor.begin(
+                f"{self._prefix(now)}-flatten", command, now, trades, prices
+            )
+            detail = _count(sent, refused)
+        if waiting:
+            detail += f"; still being cancelled: {', '.join(waiting)}, so try again"
+        self.store.set(self.key, "command", None)
+        self.store.record(self.key, command, now, "done", detail)
+        self._save_broker()
 
     # Training runs beside trading. A decision waits up to ``grace`` for a new model, as it would
     # in a backtest, and after that goes ahead with the current one.
@@ -268,20 +335,24 @@ class Engine:
         peak = self.limits.max_drawdown and self.store.get(self.key, "peak")
         if self.limits.max_drawdown and not peak:
             peak = self.broker.account().equity
-        activity = self.broker.sync(self.market.bars, now)
-        self.store.add_fills(self.key, activity.fills)
-        self.store.add_equity(self.key, activity.equity)
-        if not self.strict:
-            self.store.set(self.key, "positions", activity.positions)
+        activity = self.broker_sync(now)
         if self.limits.max_drawdown:
             for _, equity in activity.equity:
                 peak = max(peak, equity)
                 if equity < peak * (1 - self.limits.max_drawdown) and not self.halted:
                     self.halt(f"drawdown passed {self.limits.max_drawdown:.0%}")
             self.store.set(self.key, "peak", peak)
-        if self.halted:
-            self.broker.cancel()
+        if self.halted and not self.executor.flattening:
+            self.executor.stop()
         self._save_broker()
+
+    def broker_sync(self, now: pd.Timestamp) -> Activity:
+        activity = self.broker.sync(self.market.bars, now)
+        self.store.add_fills(self.key, activity.fills)
+        self.store.add_equity(self.key, activity.equity)
+        if not self.strict:
+            self.store.set(self.key, "positions", activity.positions)
+        return activity
 
     def step(self, kind: str, at: pd.Timestamp) -> None:
         """Run one event exactly once."""
@@ -352,28 +423,26 @@ class Engine:
         if self.halted:  # it may have been halted while the model was thinking
             return "halted", self.halted
 
-        self.broker.cancel()  # new targets replace whatever was still open
+        waiting = self.executor.stop()  # new targets replace whatever was still open
         account = self.broker.account()
         if foreign := sorted(set(account.positions) - set(prices.index)):
             raise LimitBreached(f"the account holds symbols this deployment does not: {foreign}")
-        prefix = f"{self.key.replace('@', '-')}-{at:%Y%m%dT%H%M%S}"
         trades = plan_orders(weights, prices, account, self.broker, self.limits)
-        refused = 0
-        for symbol, qty in trades:
-            order = Order(f"{prefix}-{symbol}", at, symbol, qty, float(prices[symbol]))
-            try:
-                self.broker.submit(order)
-                self.store.add_order(self.key, order, "submitted")
-            except OrderRejected as problem:
-                refused += 1
-                self.store.add_order(self.key, order, "rejected", str(problem))
+        trades = [t for t in trades if t.symbol not in waiting]
         self.store.set(self.key, "model", state)
         self.store.set(self.key, "targets", {s: w for s, w in weights.items() if w})
+        prefix = self._prefix(at)
+        _, refused = self.executor.begin(prefix, "decide", at, trades, prices.to_dict())
         self._save_broker()
         if self._training:
             log.info("%s: still training, so %s used the current model", self.key, at)
-        detail = f"{len(trades)} orders" + (f", {refused} rejected" if refused else "")
+        detail = _count(len(trades), refused)
+        if waiting:
+            detail += f"; left out, still being cancelled: {', '.join(waiting)}"
         return "done", detail + (f"; {ctx.note}" if ctx.note else "")
+
+    def _prefix(self, at: pd.Timestamp) -> str:
+        return f"{self.key.replace('@', '-')}-{at:%Y%m%dT%H%M%S}"
 
     def _save_broker(self) -> None:
         if not self.strict:

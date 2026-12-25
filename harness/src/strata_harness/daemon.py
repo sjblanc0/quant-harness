@@ -15,7 +15,7 @@ import pandas as pd
 from . import settings
 from .collector import Collector
 from .config import ConfigError, Deployment, Workspace
-from .engine import Engine
+from .engine import Engine, Limits
 from .store import Store
 from .web import make_server
 
@@ -191,7 +191,37 @@ def _attend(ws: Workspace, engine: Engine, done: threading.Event) -> None:
             engine.store.set(engine.key, "trouble", f"{type(problem).__name__}: {problem}")
         now = utcnow()
         engine.store.set(engine.key, "seen", now.isoformat())
-        done.wait(_pause(engine, now, caught_up, failures))
+        _sleep(engine, done, _pause(engine, now, caught_up, failures))
+
+
+def _sleep(engine: Engine, done: threading.Event, seconds: float) -> None:
+    """Wait, but react soon to a command that was given by hand."""
+    until = time.monotonic() + seconds
+    while (left := until - time.monotonic()) > 0 and not done.wait(min(left, 2.0)):
+        if engine.store.get(engine.key, "command"):
+            return
+
+
+def command(ws: Workspace, d: Deployment, what: str) -> bool:
+    """Have orders cancelled or positions closed. True if the daemon does it, False if it is done.
+
+    Without the daemon this needs neither the model nor its data, so it works if they do not.
+    """
+    store = ws.store()
+    if store.get(d.key, "broker") is None:
+        raise ConfigError(f"{d.name} has not started yet: there is nothing to do")
+    store.set(d.key, "command", what)
+    if running_pid(ws):
+        return True
+    with only_one(ws):
+        now = utcnow()
+        engine = Engine(d.key, None, d.build_market("10D"), d.build_broker(now), store, Limits())
+        engine.broker.restore(store.get(d.key, "broker"))
+        engine.executor.restore()
+        if engine.executor.simulated:
+            engine.market.load(min(engine.broker.time, now), now)
+        engine.obey(now)
+    return False
 
 
 def _pause(engine: Engine, now: pd.Timestamp, caught_up: bool, failures: int) -> float:
@@ -202,5 +232,8 @@ def _pause(engine: Engine, now: pd.Timestamp, caught_up: bool, failures: int) ->
     cursor = pd.Timestamp(engine.store.get(engine.key, "cursor"))
     schedules = [s for s in (engine.when, engine.model.refit) if s]
     times = [s.next(engine.market.cal, cursor) for s in schedules]
+    times.append(engine.executor.next)
+    if engine.executor.watching(now):
+        times.append(now + pd.Timedelta(seconds=RETRY))
     waits = [(t - now).total_seconds() + 0.05 for t in times if t is not None]
     return max(min([*waits, HEARTBEAT]), 0.0)
