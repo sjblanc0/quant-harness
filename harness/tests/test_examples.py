@@ -40,7 +40,8 @@ def test_the_day_trader_is_flat_overnight_even_after_a_half_day():
 
 
 def test_the_documented_deployment_is_valid(tmp_path):
-    text = (ROOT / "docs" / "configuration.md").read_text().split("```toml\n")[1].split("```")[0]
+    text = (ROOT / "docs" / "configuration.md").read_text()
+    text = text.split("## Deployment files")[1].split("```toml\n")[1].split("```")[0]
     (tmp_path / "d.toml").write_text(text)
     d = Deployment.read(tmp_path / "d.toml")
     assert d.build_limits().max_weight == 0.3

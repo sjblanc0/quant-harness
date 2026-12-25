@@ -76,7 +76,8 @@ Backtest a deployment.
 
 ### `strata up [NAME...]`
 
-Start the daemon for the given deployments, or for all of them.
+Start the daemon for the given deployments, or for all of them. It also serves the
+[dashboard](operations.md#dashboard), unless disabled in [`config.toml`](configuration.md#ui).
 
 | Option | Description |
 |---|---|
@@ -107,7 +108,7 @@ Resume a halted deployment. Drawdown is measured from the current equity.
 
 ### `strata status`
 
-Show the daemon state and a summary of each deployment.
+Show the daemon state, the address of the dashboard and a summary of each deployment.
 
 ### `strata log NAME`
 
@@ -124,10 +125,6 @@ Rerun a recorded decision of a Strata model and compare the result. See
 | `--symbol SYMBOL` | Show the value of every layer for one symbol |
 | `--csv FILE` | Write all layer values and weights to a file |
 | `--all` | Check every recorded decision |
-
-### `strata ui`
-
-Serve the web dashboard on `127.0.0.1`. `--port PORT` sets the port (default 8788).
 
 ## Versions
 

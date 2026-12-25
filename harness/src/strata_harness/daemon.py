@@ -12,9 +12,11 @@ from contextlib import contextmanager
 
 import pandas as pd
 
+from . import settings
 from .config import ConfigError, Deployment, Workspace
 from .engine import Engine
 from .store import Store
+from .web import make_server
 
 log = logging.getLogger("strata_harness")
 RETRY = 10.0  # seconds between looks at an event whose data is late
@@ -116,12 +118,43 @@ def run(ws: Workspace, deployments: list[Deployment], allow_live: bool = False) 
             threading.Thread(target=_attend, args=(ws, engine, done), name=name)
             for name, engine in engines.items()
         ]
-        for thread in threads:
-            thread.start()
-        log.info("running %s", ", ".join(engines))
-        for thread in threads:
-            thread.join()
+        with _dashboard(ws):
+            for thread in threads:
+                thread.start()
+            log.info("running %s", ", ".join(engines))
+            for thread in threads:
+                thread.join()
         log.info("stopped")
+
+
+@contextmanager
+def _dashboard(ws: Workspace):
+    """Serve the web page meanwhile. A port that is taken is reported, but never stops trading."""
+    ui, server = settings.read(ws.root)["ui"], None
+    said = {"pid": os.getpid(), "url": None, "problem": None}
+    if ui["enabled"]:
+        try:
+            server = make_server(ws, ui["port"])
+            said["url"] = f"http://127.0.0.1:{server.server_address[1]}"
+            threading.Thread(target=server.serve_forever, name="dashboard", daemon=True).start()
+            log.info("dashboard: %s", said["url"])
+        except OSError as problem:
+            said["problem"] = f"port {ui['port']}: {problem.strerror}"
+            log.warning("no dashboard: %s", said["problem"])
+    ws.store().set("daemon", "dashboard", said)
+    try:
+        yield
+    finally:
+        if server:
+            server.shutdown()
+            server.server_close()
+
+
+def dashboard(ws: Workspace) -> dict | None:
+    """What the running daemon said of its web page: ``url`` or ``problem``, or neither if off."""
+    pid = running_pid(ws)
+    said = ws.store().get("daemon", "dashboard") if pid else None
+    return said if said and said["pid"] == pid else None  # not that of an earlier daemon
 
 
 def _attend(ws: Workspace, engine: Engine, done: threading.Event) -> None:

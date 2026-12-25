@@ -73,11 +73,20 @@ Neither command closes positions. To close them, halt the deployment and use the
 is `daemon.log` in the [records directory](configuration.md#file-locations), or the journal when run
 by systemd.
 
+### Dashboard
+
+The daemon serves the dashboard at <http://127.0.0.1:8788> while it runs. It is read-only. It is not
+available with `strata tick`. The port is set in [`config.toml`](configuration.md#ui).
+
 The dashboard accepts local connections only. To access it on a server, forward the port:
 
 ```sh
 ssh -L 8788:127.0.0.1:8788 server
 ```
+
+> [!NOTE]
+> The dashboard has no login. Any user of the same computer can open it and see positions and results.
+> On a shared computer, disable it with `enabled = false`.
 
 ### Event results
 

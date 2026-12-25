@@ -62,9 +62,10 @@ IGNORE = """.strata/
 __pycache__/
 """
 
-SETTINGS = """# What every deployment here uses unless its own file says otherwise.
-# Remove a "#" to set something.
+SETTINGS = """# Settings for everything here. Remove a "#" to set one, then restart the daemon.
+# Reference: https://github.com/sjblanc0/strata-harness/blob/main/docs/configuration.md
 
+# What a deployment uses unless its own file says otherwise.
 [defaults]
 # calendar = "XNYS"
 # grace = "10m"             # a decision later than this is skipped, not traded
@@ -85,7 +86,9 @@ SETTINGS = """# What every deployment here uses unless its own file says otherwi
 # max_gross = 1.0
 # max_drawdown = 0.25
 
+# The dashboard, which the daemon serves on this computer only.
 [ui]
+# enabled = true
 # port = 8788
 """
 
@@ -94,5 +97,6 @@ FILES = {
     "models/example.py": MODEL,
     "deployments/example.toml": DEPLOYMENT,
     "deployments/minute.toml": MINUTE,
+    "config.toml": SETTINGS,
     ".gitignore": IGNORE,
 }

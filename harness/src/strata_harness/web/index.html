@@ -197,7 +197,7 @@ function overview() {
   const focus = n => { if (n === focused) return; focused = n; document.querySelectorAll(".row").forEach(r => r.classList.toggle("on", r.dataset.name === n)); redraw(); };
   const row = (d, i) => { const a = el("a", {className: "row" + (d.name === focused ? " on" : ""), href: link(d.name), title: d.name, onpointerenter: () => focus(d.name), onfocus: () => focus(d.name)}, el("span", {className: "sub", textContent: i + 1}), el("span", {}, d.name, " ", d.mode === "live" ? tag("live") : null), el("b", {textContent: format(value(d))})); a.dataset.name = d.name; return el("li", {}, a); };
   const list = el("ul", {className: "list"}, ranked.flatMap((d, i) => i === top ? [el("li", {className: "divider", textContent: "Not charted"}), row(d, i)] : [row(d, i)]));
-  $("top").replaceChildren(el("h1", {textContent: data.workspace}), running(data.running));
+  $("top").replaceChildren(el("h1", {textContent: data.workspace}), el("span", {className: "sub good", id: "daemon", textContent: "● Daemon running"}));
   $("view").replaceChildren(
     el("div", {className: "home"},
       el("section", {className: "card side"}, el("div", {className: "bar"},
@@ -208,7 +208,6 @@ function overview() {
     card("Deployments", null, table(["Name", ["Mode", "l"], "Equity", "Today", "Return", "Sharpe", "Max drawdown", ["Next decision", "l"], ["State", "l"]], ranked.map(d => { const [text, cls] = stateOf(d);
       return [el("td", {}, el("a", {href: link(d.name), textContent: d.name})), el("td", {className: "l"}, tag(d.mode)), td(money(d.equity)), td(pct(d.today), sign(d.today)), td(pct(d.metrics.total_return)), td(num(d.metrics.sharpe)), td(pct(d.metrics.max_drawdown)), td(time(d.next), "l"), td(text, "l wrap " + cls)]; }))));
 }
-const running = on => el("span", {className: "sub " + (on ? "good" : "bad"), textContent: on ? "● Daemon running" : "○ Daemon stopped: nothing is being traded"});
 
 /* ---------- one deployment */
 function deployment() {
@@ -264,7 +263,11 @@ async function load() {
     if (data && text === seen) return;  // nothing changed: leave the page, and any open menu, alone
     seen = text; data = JSON.parse(text); render();
   } catch (problem) {
-    if (mine === asked && !data) { $("top").replaceChildren(el("a", {href: "/", textContent: "← All"})); $("view").replaceChildren(card("Could not load this page", null, el("p", {className: "bad", textContent: problem.message}))); }
+    if (mine !== asked) return;
+    if (data) {  // keep what is shown, but say that it is old
+      seen = ""; $("daemon")?.remove();
+      $("top").append(el("span", {className: "sub bad", id: "daemon", textContent: "○ Not updating: " + (problem instanceof TypeError ? "the daemon cannot be reached" : problem.message)}));
+    } else { $("top").replaceChildren(el("a", {href: "/", textContent: "← All"})); $("view").replaceChildren(card("Could not load this page", null, el("p", {className: "bad", textContent: problem.message}))); }
   }
 }
 readUrl(); load(); setInterval(() => { if (!document.hidden && document.activeElement?.tagName !== "SELECT") load(); }, 5000);

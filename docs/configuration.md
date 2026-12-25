@@ -17,6 +17,79 @@ Commands select a location in this order:
 3. The current directory, if it contains `deployments/`
 4. The user location
 
+## `config.toml`
+
+`config.toml` configures the dashboard and sets defaults for all deployments in its location. The
+file and all of its settings are optional. `strata new` and `strata init` create one with every
+setting commented out.
+
+```toml
+[ui]
+enabled = true
+port = 8788
+
+[defaults]
+calendar = "XNYS"
+grace = "10m"
+record = 200
+
+[defaults.data]
+use = "alpaca"
+freq = "1m"
+
+[defaults.limits]
+max_gross = 1.0
+max_drawdown = 0.25
+```
+
+The daemon reads the file when it starts. To apply changes, restart it:
+
+```sh
+strata down
+strata up -d
+```
+
+Unknown settings are reported as errors.
+
+### `[ui]`
+
+The daemon serves the [dashboard](operations.md#dashboard).
+
+| Key | Default | Description |
+|---|---|---|
+| `enabled` | `true` | Whether the daemon serves the dashboard |
+| `port` | `8788` | Port on `127.0.0.1`. `0` selects a free port, shown by `strata status` |
+
+Each running daemon needs its own port. If the port is in use, the daemon runs without the dashboard
+and `strata status` shows the reason.
+
+### `[defaults]`
+
+Values for deployments that do not set their own.
+
+| Key | Description |
+|---|---|
+| `calendar`, `cash`, `grace`, `record` | See [Top-level settings](#top-level-settings) |
+| `[defaults.data]` | See [`[data]`](#data). A relative `path` starts at the directory of `config.toml` |
+| `[defaults.broker]` | See [`[broker]`](#broker) |
+| `[defaults.costs]` | See [`[costs]`](#costs) |
+| `[defaults.limits]` | See [`[limits]`](#limits). A deployment can override them |
+
+Other deployment settings cannot be set here. In particular, `mode` must be set in each deployment, so
+that live trading is always enabled individually.
+
+### Precedence
+
+Settings are read in this order. Later files override earlier ones, key by key:
+
+1. `/etc/strata/config.toml`
+2. `~/.config/strata/config.toml`
+3. `config.toml` in the workspace
+4. The deployment file, for `[defaults]`
+
+If a file selects a different `use` for a table, options of that table from earlier files are
+discarded. System deployments read only `/etc/strata/config.toml`.
+
 ## Deployment files
 
 Each `deployments/*.toml` file defines one deployment. The file name without its extension is the
@@ -134,49 +207,6 @@ A decision that exceeds `max_gross` or `max_weight` is rejected as a whole.
 
 An additional dataset for Python models. Set `path` to a Parquet file, or `use` to a function that
 returns a DataFrame. See [Tables](extending.md#tables).
-
-## Shared settings
-
-`config.toml` sets defaults for all deployments in its location. All settings are optional.
-
-```toml
-[defaults]
-calendar = "XNYS"
-grace = "10m"
-record = 200
-
-[defaults.data]
-use = "alpaca"
-freq = "1m"
-
-[defaults.limits]
-max_gross = 1.0
-max_drawdown = 0.25
-
-[ui]
-port = 8788
-```
-
-| Table | Supported keys |
-|---|---|
-| `[defaults]` | `calendar`, `cash`, `grace`, `record`, and the tables `data`, `broker`, `costs` and `limits` |
-| `[ui]` | `port` |
-
-`mode` cannot be set here. Live trading must be enabled for each deployment.
-
-### Precedence
-
-Settings are read in this order. Later files override earlier ones, key by key:
-
-1. `/etc/strata/config.toml`
-2. `~/.config/strata/config.toml`
-3. `config.toml` in the workspace
-4. The deployment file
-
-If a file selects a different `use` for a table, options of that table from earlier files are
-discarded. System deployments read only `/etc/strata/config.toml`.
-
-Shared limits are defaults. A deployment can override them.
 
 ## Installed models
 

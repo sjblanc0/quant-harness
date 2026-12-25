@@ -10,11 +10,12 @@ from .places import SETTINGS, layers
 
 DEFAULTS = {"calendar", "cash", "grace", "record", "data", "broker", "costs", "limits"}
 TABLES = {"data", "broker", "costs", "limits"}
+UI = {"enabled": True, "port": 8788}
 
 
 def read(root: Path) -> dict:
     """The settings for a workspace: the system's, then the user's, then the folder's own."""
-    merged: dict = {"defaults": {}, "ui": {}}
+    merged: dict = {"defaults": {}, "ui": dict(UI)}
     for folder in reversed(layers(root)):
         found = _read(folder / SETTINGS)
         merged["defaults"] = merge(merged["defaults"], found.get("defaults", {}))
@@ -41,13 +42,18 @@ def _read(path: Path) -> dict:
         return {}
     except (OSError, ValueError) as problem:
         raise ConfigError(f"{path}: {problem}") from problem
-    known = {"defaults": DEFAULTS, "ui": {"port"}}
+    known = {"defaults": DEFAULTS, "ui": set(UI)}
     for table, values in found.items():
         if table not in known or not isinstance(values, dict):
             raise ConfigError(f"{path}: unknown setting {table!r}; it takes [defaults] and [ui]")
         if extra := sorted(set(values) - known[table]):
             allowed = ", ".join(sorted(known[table]))
             raise ConfigError(f"{path}: [{table}] cannot set {extra}; it takes {allowed}")
+    ui = UI | found.get("ui", {})
+    if type(ui["enabled"]) is not bool:
+        raise ConfigError(f"{path}: enabled in [ui] must be true or false")
+    if type(ui["port"]) is not int or not 0 <= ui["port"] <= 65535:
+        raise ConfigError(f"{path}: port in [ui] must be a number from 0 to 65535")
     defaults = {k: v for k, v in found.get("defaults", {}).items() if v != {}}
     found["defaults"] = defaults
     for name, value in defaults.items():

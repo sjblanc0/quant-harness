@@ -57,15 +57,11 @@ strata resume minute
 
 ## Open the dashboard
 
-```sh
-strata ui
-```
+The daemon serves the dashboard at <http://127.0.0.1:8788>. The overview compares all deployments.
+Select one to see its equity, drawdown, positions and activity. If the deployment has been
+backtested, the *Performance* section can switch between backtest and paper results.
 
-Open <http://127.0.0.1:8788>. The overview compares all deployments. Select one to see its equity,
-drawdown, positions and activity. If the deployment has been backtested, the *Performance* section
-can switch between backtest and paper results.
-
-Press Ctrl-C to stop the dashboard. The daemon continues to run.
+To change the port or disable the dashboard, edit [`config.toml`](configuration.md#ui).
 
 ## Clean up
 
