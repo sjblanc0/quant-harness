@@ -17,6 +17,7 @@ from .broker import Account, Activity, Broker
 from .data import Market, StaleData
 from .execution import Execution, Executor, Trade
 from .model import Context, Model, NoNewModel, Targets
+from .notify import Notice, silent
 from .schedule import Schedule
 from .store import Store
 
@@ -122,6 +123,7 @@ class Engine:
         keep: int = 5,
         record: int = 0,
         execution: Execution | None = None,
+        tell: Callable[[Notice], None] = silent,
     ):
         self.key, self.model, self.market = key, model, market
         self.broker, self.store, self.limits = broker, store, limits or Limits()
@@ -132,6 +134,7 @@ class Engine:
         self._recording: Any = None
         self.fitted, self.version = None, None
         self._training: _Training | None = None
+        self.tell = tell
         self.executor = Executor(self, execution or Execution())
         self.executor.style.check(broker, market.source.freq)
 
@@ -146,7 +149,8 @@ class Engine:
         last = next((e for e in self.store.rows("events", self.key) if e["kind"] == "fit"), None)
         if last and last["status"] == "started":  # cut off, and safe to do again
             self.store.set(self.key, "refit", True)
-        self.store.mark_interrupted(self.key)
+        for kind in self.store.mark_interrupted(self.key):
+            self.notify("failed", f"{kind} interrupted", "the process stopped in the middle of it")
         if saved := self.store.get(self.key, "broker"):
             self.broker.restore(saved)
         self.executor.restore()
@@ -202,9 +206,9 @@ class Engine:
             self.sync(at)  # the account must be as of the event, not as of now
             late = clock() - at > self.grace
             if kind == "fit" and at != last_fit:
-                self.store.record(self.key, kind, at, "skipped", "a newer fit was also due")
+                self._record(kind, at, "skipped", "a newer fit was also due")
             elif kind == "decide" and late:
-                self.store.record(self.key, kind, at, "missed", f"more than {self.grace} late")
+                self._record(kind, at, "missed", f"more than {self.grace} late")
             else:
                 try:
                     self.market.require_fresh(at)
@@ -217,7 +221,7 @@ class Engine:
                         if not simulated:
                             working.pump(clock())
                         return False  # still due: the next call tries again
-                    self.store.record(self.key, kind, at, "failed", str(problem))
+                    self._record(kind, at, "failed", str(problem))
                 else:
                     if kind == "fit":
                         self._train(at)
@@ -234,7 +238,7 @@ class Engine:
         command = self.store.get(self.key, "command")
         if not command:
             return
-        self.store.record(self.key, command, now, "started")
+        self._record(command, now, "started")
         self.broker_sync(now)
         waiting = self.executor.stop()
         detail = "open orders cancelled"
@@ -250,7 +254,7 @@ class Engine:
         if waiting:
             detail += f"; still being cancelled: {', '.join(waiting)}, so try again"
         self.store.set(self.key, "command", None)
-        self.store.record(self.key, command, now, "done", detail)
+        self._record(command, now, "done", detail)
         self._save_broker()
 
     # Training runs beside trading. A decision waits up to ``grace`` for a new model, as it would
@@ -259,9 +263,9 @@ class Engine:
         if self.store.status(self.key, "fit", at):
             return
         if self._training:
-            self.store.record(self.key, "fit", at, "skipped", "the previous fit is still running")
+            self._record("fit", at, "skipped", "the previous fit is still running")
             return
-        self.store.record(self.key, "fit", at, "started")
+        self._record("fit", at, "started")
         self._training = _Training(copy.copy(self.model), self._context(at, fitted=self.fitted))
         self._finish_training(wait=self.grace.total_seconds())
 
@@ -279,13 +283,13 @@ class Engine:
                 raise job.problem
             new = self.store.save_fit(self.key, at, job.fitted, self.keep)
         except NoNewModel as why:
-            self.store.record(self.key, "fit", at, "done", str(why) or "no new model")
+            self._record("fit", at, "done", str(why) or "no new model")
         except Exception as problem:
             log.error("%s: fit at %s failed", self.key, at, exc_info=problem)
             detail = f"{type(problem).__name__}: {problem}"
-            self.store.record(self.key, "fit", at, "failed", detail)
+            self._record("fit", at, "failed", detail)
         else:
-            self.store.record(self.key, "fit", at, "done", "" if new else "no new model")
+            self._record("fit", at, "done", "" if new else "no new model")
             self._load_active()
 
     def wait(self) -> None:
@@ -311,7 +315,7 @@ class Engine:
             # Stay with the current model. Without one, get another.
             log.error("%s: cannot use model %s", self.key, version, exc_info=problem)
             detail = f"{version}: {type(problem).__name__}: {problem}"
-            self.store.record(self.key, "load", pd.Timestamp.now("UTC"), "failed", detail)
+            self._record("load", pd.Timestamp.now("UTC"), "failed", detail)
             self.store.set(self.key, "active", self.version)
             if self.version is None:
                 self.store.set(self.key, "refit", True)
@@ -358,7 +362,7 @@ class Engine:
         """Run one event exactly once."""
         if self.store.status(self.key, kind, at):
             return
-        self.store.record(self.key, kind, at, "started")
+        self._record(kind, at, "started")
         try:
             status, detail = self._fit(at) if kind == "fit" else self._decide(at)
         except Exception as problem:
@@ -367,7 +371,7 @@ class Engine:
             log.exception("%s: %s at %s failed", self.key, kind, at)
             status = "rejected" if isinstance(problem, LimitBreached) else "failed"
             detail = f"{type(problem).__name__}: {problem}"
-        self.store.record(self.key, kind, at, status, detail)
+        self._record(kind, at, status, detail)
         self._keep_recording(at)
 
     def _keep_recording(self, at: pd.Timestamp) -> None:
@@ -448,6 +452,16 @@ class Engine:
         if not self.strict:
             self.store.set(self.key, "broker", self.broker.save())
 
+    def _record(self, kind: str, at: pd.Timestamp, status: str, detail: str = "") -> None:
+        self.store.record(self.key, kind, at, status, detail)
+        if status in ("failed", "rejected", "missed"):
+            self.notify("failed", f"{kind} {status}", detail)
+
+    def notify(self, kind: str, what: str, text: str = "") -> None:
+        """Pass on that something happened. This never fails and never waits."""
+        name, _, mode = self.key.partition("@")
+        self.tell(Notice(kind, f"{name} ({mode}): {what}", text, name, mode))
+
     # halting ----------------------------------------------------------------------------
     @property
     def halted(self) -> str | None:
@@ -456,3 +470,4 @@ class Engine:
     def halt(self, reason: str) -> None:
         self.store.set(self.key, "halted", reason)
         log.warning("%s halted: %s", self.key, reason)
+        self.notify("halted", "halted", reason)

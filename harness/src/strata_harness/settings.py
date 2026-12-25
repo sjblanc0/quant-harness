@@ -35,12 +35,13 @@ RANGES = {"port": (0, 65535), "refresh": (1, 3600)}
 
 def read(root: Path) -> dict:
     """The settings for a workspace: the system's, then the user's, then the folder's own."""
-    merged: dict = {"defaults": {}, "ui": dict(UI), "storage": dict(STORAGE)}
+    merged: dict = {"defaults": {}, "ui": dict(UI), "storage": dict(STORAGE), "notify": {}}
     for folder in reversed(layers(root)):
         found = _read(folder / SETTINGS)
         merged["defaults"] = merge(merged["defaults"], found.get("defaults", {}))
         merged["ui"] |= found.get("ui", {})
         merged["storage"] |= found.get("storage", {})
+        merged["notify"] |= found.get("notify", {})  # a name that is used again starts anew
     return merged
 
 
@@ -99,10 +100,16 @@ def _read(path: Path) -> dict:
     except (OSError, ValueError) as problem:
         raise ConfigError(f"{path}: {problem}") from problem
     known = {"defaults": DEFAULTS, "ui": set(UI), "storage": set(STORAGE)}
+    notify = found.get("notify", {})
+    if not isinstance(notify, dict) or not all(isinstance(v, dict) for v in notify.values()):
+        raise ConfigError(f"{path}: write [notify.NAME], with a name for each notifier")
     for table, values in found.items():
+        if table == "notify":
+            continue
         if table not in known or not isinstance(values, dict):
             raise ConfigError(
-                f"{path}: unknown setting {table!r}; it takes [defaults], [storage] and [ui]"
+                f"{path}: unknown setting {table!r}; it takes [defaults], [notify.NAME],"
+                " [storage] and [ui]"
             )
         if extra := sorted(set(values) - known[table]):
             allowed = ", ".join(sorted(known[table]))

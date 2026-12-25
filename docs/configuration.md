@@ -117,6 +117,11 @@ Values for deployments that do not set their own.
 Other deployment settings cannot be set here. In particular, `mode` must be set in each deployment, so
 that live trading is always enabled individually.
 
+### `[notify.NAME]`
+
+A channel for [notifications](notifications.md), such as `[notify.desktop]`. `use` selects the notifier, and `on` the
+kinds of events. If the same name is used in several files, only the most specific one applies.
+
 ### `[storage]`
 
 Controls [collected data](collected-data.md) and saved [backtests](backtesting.md#saved-results).

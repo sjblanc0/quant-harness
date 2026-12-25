@@ -121,6 +121,10 @@ Stop the daemon after it finishes the current operation. Positions are not close
 
 Run all due events and exit. Use this with cron as an alternative to the daemon. Accepts `--live`.
 
+### `strata notify [TEXT]`
+
+Send a test to all [notifiers](notifications.md) and report errors.
+
 ### `strata orders NAME`
 
 Show the latest orders with their fills and the [shortfall](execution.md#results). `-n` sets how many, 20 by default.

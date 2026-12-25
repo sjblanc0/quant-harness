@@ -8,7 +8,8 @@ import os
 import signal
 import threading
 import time
-from contextlib import contextmanager
+from collections.abc import Callable
+from contextlib import closing, contextmanager
 
 import pandas as pd
 
@@ -16,11 +17,13 @@ from . import settings
 from .collector import Collector
 from .config import ConfigError, Deployment, Workspace
 from .engine import Engine, Limits
+from .notify import Notice, silent
 from .store import Store
 from .web import make_server
 
 log = logging.getLogger("strata_harness")
 RETRY = 10.0  # seconds between looks at an event whose data is late
+PATIENCE = 300.0  # how long data or a broker may be away before anybody is told
 HEARTBEAT = 60.0  # longest sleep: equity stays current and a halt takes effect
 
 
@@ -85,11 +88,13 @@ def check(deployments: list[Deployment], allow_live: bool) -> None:
         raise ConfigError(f"{live} would trade real money; pass --live to allow it")
 
 
-def start_engines(deployments: list[Deployment], store: Store) -> dict[str, Engine]:
+def start_engines(
+    deployments: list[Deployment], store: Store, tell: Callable[[Notice], None] = silent
+) -> dict[str, Engine]:
     """Build every engine before any of them trades, so a mistake stops them all."""
     engines, accounts = {}, {}
     for d in deployments:
-        engine = d.build_engine(store, utcnow())
+        engine = d.build_engine(store, utcnow(), tell)
         account = engine.broker.id
         if account and account in accounts:
             raise ConfigError(f"{d.name} and {accounts[account]} share the account {account}")
@@ -102,9 +107,14 @@ def tick(ws: Workspace, deployments: list[Deployment], allow_live: bool = False)
     """Do whatever is due once, then return. For cron and other schedulers."""
     check(deployments, allow_live)
     with only_one(ws):
-        for engine in start_engines(deployments, ws.store()).values():
-            engine.run_due(utcnow)
-            engine.wait()
+        with closing(ws.notifications()) as tell:
+            for engine in start_engines(deployments, ws.store(), tell).values():
+                try:
+                    engine.run_due(utcnow)
+                except Exception as problem:
+                    engine.notify("trouble", "cannot run", f"{type(problem).__name__}: {problem}")
+                    raise
+                engine.wait()
         if ws.storage()["collect"]:
             Collector(ws, deployments).run_due(utcnow())
 
@@ -115,8 +125,8 @@ def run(ws: Workspace, deployments: list[Deployment], allow_live: bool = False) 
     done = threading.Event()
     for sig in (signal.SIGTERM, signal.SIGINT):
         signal.signal(sig, lambda *_: done.set())
-    with only_one(ws):
-        engines = start_engines(deployments, ws.store())
+    with only_one(ws), closing(ws.notifications()) as tell:
+        engines = start_engines(deployments, ws.store(), tell)
         threads = [
             threading.Thread(target=_attend, args=(ws, engine, done), name=name)
             for name, engine in engines.items()
@@ -130,9 +140,11 @@ def run(ws: Workspace, deployments: list[Deployment], allow_live: bool = False) 
             for thread in threads:
                 thread.start()
             log.info("running %s", ", ".join(engines))
+            tell(Notice("daemon", "strata started", ", ".join(engines)))
             for thread in threads:
                 thread.join()
         log.info("stopped")
+        tell(Notice("daemon", "strata stopped", "open positions stay open"))
 
 
 @contextmanager
@@ -178,17 +190,25 @@ def _collect(collector: Collector, done: threading.Event) -> None:
 def _attend(ws: Workspace, engine: Engine, done: threading.Event) -> None:
     """Wake for each event. Trouble in one deployment never stops another."""
     engine.store = ws.store()
-    failures, caught_up = 0, True
+    failures, caught_up, since, told = 0, True, 0.0, False
     while not done.is_set():
         try:
             caught_up = engine.run_due(utcnow)
             if failures:
                 engine.store.set(engine.key, "trouble", None)
-            failures = 0
+            if told:
+                engine.notify("trouble", "works again")
+            failures, told = 0, False
         except Exception as problem:  # the data source or broker is unreachable, usually
             failures += 1
             log.exception("%s: will retry", engine.key)
-            engine.store.set(engine.key, "trouble", f"{type(problem).__name__}: {problem}")
+            said = f"{type(problem).__name__}: {problem}"
+            engine.store.set(engine.key, "trouble", said)
+            if failures == 1:
+                since = time.monotonic()
+            if not told and time.monotonic() - since >= PATIENCE:
+                engine.notify("trouble", "data or broker cannot be reached", said)
+                told = True
         now = utcnow()
         engine.store.set(engine.key, "seen", now.isoformat())
         _sleep(engine, done, _pause(engine, now, caught_up, failures))

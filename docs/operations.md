@@ -71,6 +71,8 @@ Neither command closes positions. To close them, use
 
 ## Monitoring
 
+To be notified of failures, set up [notifications](notifications.md).
+
 `strata status` summarizes all deployments, and `strata log NAME` lists recent events. The daemon log
 is `daemon.log` in the [data directory](configuration.md#data-directory). Without
 `-d`, the daemon logs to standard error instead.

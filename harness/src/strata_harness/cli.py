@@ -19,7 +19,7 @@ from rich.markup import escape
 from rich.progress import Progress
 from rich.table import Table
 
-from . import daemon, installed, places
+from . import daemon, installed, places, settings
 from .archive import show_size
 from .backtest import backtest as run_backtest
 from .broker import Costs
@@ -28,6 +28,8 @@ from .collector import wanted
 from .config import ConfigError, Deployment, Workspace, _is_class, _make, newest
 from .exported import SUFFIX, _strata
 from .model import NoNewModel
+from .notify import Notice
+from .notify import build as build_notifiers
 from .report import breakdown, metrics, shortfall
 from .templates import FILES, SETTINGS
 
@@ -176,14 +178,14 @@ def backtest(
         )  # fmt: skip
     per_year = d.cal.per_year
     double = metrics(result.stressed[2.0], per_year)
-    settings = {
+    used = {
         "data": d.data, "feeds": d.feeds, "costs": d.costs, "limits": d.limits, "refit": d.refit,
         "execution": d.execution, "params": d.params, "cash": d.cash, "warm_up": d.warm_up,
         "collected": collected,
     }  # fmt: skip
     about = {
         "model": str(model) if model else d.model, "symbols": len(d.symbols),
-        "settings": {k: v for k, v in settings.items() if v},
+        "settings": {k: v for k, v in used.items() if v},
         "seconds": round(time.monotonic() - began, 1),
     }  # fmt: skip
     id = ws.runs().save(name, result, about, note)
@@ -287,6 +289,28 @@ def tick(names: Names = None, live: Live = False, workspace: Root = None) -> Non
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
     ws = _open(workspace)
     daemon.tick(ws, _pick(ws, names), live)
+
+
+@app.command()
+def notify(
+    text: Annotated[str, typer.Argument(help="What to say.")] = "Notifications work.",
+    workspace: Root = None,
+) -> None:
+    """Send a test to every notifier in config.toml, and report what goes wrong."""
+    ws = _open(workspace)
+    notifiers = build_notifiers(settings.read(ws.root)["notify"], ws.root)
+    if not notifiers:
+        raise ConfigError("there are no notifiers: add [notify.NAME] to config.toml")
+    failed = False
+    for name, (notifier, _) in notifiers.items():
+        try:
+            notifier.send(Notice("test", f"strata: test of {name}", text))
+            out.print(f"{name}: sent")
+        except Exception as problem:  # that of a notifier can be anything
+            failed = True
+            errors.print(f"{name}: {type(problem).__name__}: {problem}", style="red")
+    if failed:
+        raise typer.Exit(1)
 
 
 @app.command()

@@ -197,7 +197,7 @@ def test_mistakes_in_the_settings_are_explained_and_do_not_stop_a_halt(home, tex
 def test_the_documented_settings_are_the_real_ones(home):
     text = (Path(__file__).parents[2] / "docs" / "configuration.md").read_text()
     shown = text.split("## `config.toml`")[1].split("```toml\n")[1].split("```")[0]
-    commented = "\n".join(re.sub(r"^# (?=\w+ = )", "", x) for x in SETTINGS.splitlines())
+    commented = "\n".join(re.sub(r"^# (?=\w+ = |\[)", "", x) for x in SETTINGS.splitlines())
     for example in (shown, commented):
         write(home / ".strata" / "config.toml", example)
         found = settings.read(home / ".strata")
@@ -220,6 +220,7 @@ def test_init_keeps_what_is_there(home):
         "defaults": {},
         "ui": settings.UI,
         "storage": settings.STORAGE,
+        "notify": {},
     }  # all of it is commented out
     write(mine / "config.toml", "[ui]\nport = 9000\n")
     run("init")
