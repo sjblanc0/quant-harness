@@ -117,8 +117,7 @@ impl Custom {
             run.call(&mut store, (input, shape.0, shape.1, shape.2)).map_err(why)? as u32 as usize;
         let mut out = vec![0; symbols * 8];
         memory.read(&store, output, &mut out).map_err(|_| "run gave a place outside the memory")?;
-        let number = |b: &[u8]| f64::from_le_bytes(b.try_into().expect("eight bytes"));
-        Ok(out.chunks_exact(8).map(number).collect())
+        Ok(out.as_chunks().0.iter().map(|&number| f64::from_le_bytes(number)).collect())
     }
 }
 
