@@ -210,10 +210,17 @@ fn run_network(
     network.try_out(shape, &values, &mask).map_err(PyValueError::new_err)
 }
 
+/// A recipe as JSON, with the layers of its blocks in their place.
+#[pyfunction]
+fn expand(recipe: &str) -> PyResult<String> {
+    strata_core::expand(recipe).map_err(refuse)
+}
+
 #[pymodule]
 fn _strata(m: &Bound<PyModule>) -> PyResult<()> {
     m.add_class::<Model>()?;
     m.add_function(wrap_pyfunction!(build, m)?)?;
+    m.add_function(wrap_pyfunction!(expand, m)?)?;
     m.add_function(wrap_pyfunction!(cli, m)?)?;
     m.add_function(wrap_pyfunction!(load, m)?)?;
     m.add_function(wrap_pyfunction!(run_network, m)?)?;

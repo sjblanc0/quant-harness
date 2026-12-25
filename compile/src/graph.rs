@@ -165,14 +165,15 @@ pub fn check(
         if pipe.gaps == Gaps::Keep && step.is_none() {
             note(&place, "gaps is for regular data".into());
         }
-        if recipe.layers.contains_key(name) {
+        if recipe.layers.keys().any(|layer| layer.split('.').next() == Some(name)) {
             note(&place, "a layer has the same name".into());
         }
     }
     for word in [MEMORY, GROUP] {
-        for (kind, taken) in
-            [("pipe", recipe.pipes.contains_key(word)), ("layer", recipe.layers.contains_key(word))]
-        {
+        for (kind, taken) in [
+            ("pipe", recipe.pipes.contains_key(word)),
+            ("layer", recipe.layers.keys().any(|l| l.split('.').next() == Some(word))),
+        ] {
             if taken {
                 note(&format!("{kind} {word:?}"), "the name is reserved".into());
             }
@@ -205,7 +206,7 @@ pub fn check(
     }
     for (name, saved) in &recipe.memory {
         let place = format!("memory {name:?}");
-        if let Err(e) = units::name(name) {
+        if let Err(e) = units::path(name) {
             note(&place, e);
         }
         if saved.start.is_some_and(|start| !start.is_finite()) {
@@ -218,7 +219,7 @@ pub fn check(
     }
     for (name, layer) in &recipe.layers {
         let place = format!("layer {name:?}");
-        if let Err(e) = units::name(name) {
+        if let Err(e) = units::path(name) {
             note(&place, e);
         }
         let kind = match Kind::find(&layer.kind) {
@@ -273,6 +274,7 @@ pub fn check(
                 }
             };
             let (head, field) = match reference.split_once('.') {
+                _ if recipe.layers.contains_key(reference) => (reference, None),
                 Some((head, field)) => (head, Some(field)),
                 None => (reference, None),
             };

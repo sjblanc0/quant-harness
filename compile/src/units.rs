@@ -63,6 +63,11 @@ pub fn name(text: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// The name of a layer or of something in memory. Those of a block have several, with dots between.
+pub fn path(text: &str) -> Result<(), String> {
+    text.split('.').try_for_each(name).map_err(|_| name(text).unwrap_err())
+}
+
 pub fn symbol(text: &str) -> Result<(), String> {
     if text.is_empty() || text.len() > 40 || !text.bytes().all(|b| b.is_ascii_graphic()) {
         return Err(format!("{text:?} is not a symbol"));

@@ -66,10 +66,11 @@ def _layer(name: str, recipe: Mapping) -> Mapping:
 
 def _for_market(recipe: Mapping, reference: str) -> bool:
     """Whether a reference is one value for the whole market. The compiler checks the rest."""
-    head = reference.split(".")[0]
+    layers = recipe.get("layers", {})
+    head = reference if reference in layers else reference.split(".")[0]
     if pipe := recipe.get("pipes", {}).get(head):
         return pipe.get("per") == "market"
-    layer = recipe.get("layers", {}).get(head, {})
+    layer = layers.get(head, {})
     of = layer.get("of", [])
     if isinstance(of, Mapping):  # by name: only the risk of a portfolio is one value
         return layer.get("type") == "portfolio_risk"
