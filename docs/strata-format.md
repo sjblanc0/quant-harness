@@ -288,10 +288,14 @@ the model, matched by name and symbol. A decision that is skipped, rejected or h
 | Ignore small changes | `used = if(abs(raw - memory.used) > 0.05, raw, memory.used)` |
 | Different thresholds to enter and exit | `on = if(memory.on, score > 0.4, score > 0.6)` |
 | Count decisions since an event | `since = if(event, 0, memory.since + 1)` |
-| Trailing stop | `top = if(memory.held, max(price, memory.top), price)` and `hit = memory.held and price < 0.9 * top` |
+| Trailing stop | `fall = if(memory.held, min((1 + memory.fall) * (1 + r) - 1, 0), 0)` and `hit = fall < -0.1`, where `r` is the return since the last decision |
 
 The right-hand side is the `value` of a `formula` layer with the name on the left, which is also saved under
 that name.
+
+> [!IMPORTANT]
+> Save returns, not prices. Price history is adjusted after a split or dividend, so a saved price can differ
+> from the same day's price in later data.
 
 ## Trained data
 
