@@ -23,7 +23,8 @@ my-desk/
 ├── deployments/
 │   ├── example.toml        decides daily after the close
 │   └── minute.toml         decides every minute, around the clock
-└── .strata/                records, log and lock file, created on first use
+├── .strata/                data written by the harness, created on first use
+└── .gitignore              keeps data and secrets out of Git
 ```
 
 Keep workspaces private and outside this repository.

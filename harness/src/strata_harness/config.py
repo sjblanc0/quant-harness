@@ -311,23 +311,25 @@ def _make(build: Callable, options: dict, table: str) -> Any:
 
 
 class Workspace:
-    """A folder with ``deployments/*.toml`` and ``models/``. `places` says where its records are."""
+    """A folder with ``deployments/*.toml`` and ``models/``. `places` says where its data is."""
 
     def __init__(self, root: Path | str = "."):
         self.root = Path(root).resolve()
-        self.state = places.state(self.root)
+        self.data = places.data(self.root)
 
     @property
     def name(self) -> str:
-        return "system" if places.is_system(self.root) else self.root.name
+        if places.is_system(self.root):
+            return "system"
+        return "personal" if places.is_user(self.root) else self.root.name
 
-    def make_state(self) -> Path:
+    def make_data(self) -> Path:
         """Records tell what is held, so only their owner may read them."""
-        self.state.mkdir(mode=0o700, parents=True, exist_ok=True)
-        return self.state
+        places.prepare(self.root)
+        return places.private(self.data)
 
     def store(self) -> Store:
-        return Store(self.make_state() / "strata.db")
+        return Store(self.make_data() / "strata.db")
 
     def deployments(self) -> list[Deployment]:
         defaults = settings.read(self.root)["defaults"]

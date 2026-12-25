@@ -71,7 +71,7 @@ Neither command closes positions. To close them, halt the deployment and use the
 ## Monitoring
 
 `strata status` summarizes all deployments, and `strata log NAME` lists recent events. The daemon log
-is `daemon.log` in the [records directory](configuration.md#file-locations). Without
+is `daemon.log` in the [data directory](configuration.md#data-directory). Without
 `-d`, the daemon logs to standard error instead.
 
 ### Dashboard

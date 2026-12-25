@@ -32,14 +32,14 @@ ln -s ~/.local/share/strata/bin/strata ~/.local/bin/strata
 The Strata compiler is optional. Without `./compile/python`, Python models work, but `.strata` files
 cannot be compiled or run, and Rust is not required.
 
-Create the user configuration in `~/.config/strata`:
+Create the user configuration in `~/.strata`:
 
 ```sh
 strata init
 ```
 
-To keep everything in a single directory instead, create a [workspace](getting-started.md) with
-`strata new`.
+Settings, models and records are all kept there. For separate projects, create a
+[workspace](getting-started.md) for each with `strata new`.
 
 Start the daemon with `strata up -d`. See [Running continuously](operations.md#running-continuously)
 for servers.
@@ -47,7 +47,7 @@ for servers.
 ## System installation
 
 A system installation is shared by all users. It keeps its configuration in `/etc/strata` and its
-records in `/var/lib/strata`. Run these steps as root from the repository root.
+data in `/var/lib/strata`. Run these steps as root from the repository root.
 
 1. Install the program:
 
@@ -83,7 +83,7 @@ records in `/var/lib/strata`. Run these steps as root from the repository root.
    ```
 
 `strata init` gives `/var/lib/strata` to the `strata` account. When run as root, commands that access
-records, including `strata up`, switch to the owner of that directory.
+data, including `strata up`, switch to the owner of that directory.
 
 ## See also
 
