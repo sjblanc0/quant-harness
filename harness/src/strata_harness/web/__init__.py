@@ -92,7 +92,13 @@ def detail(ws: Workspace, name: str) -> dict:
     }
 
 
-def make_server(ws: Workspace, port: int) -> ThreadingHTTPServer:
+def _page(ui: dict) -> bytes:
+    """The page with its settings filled in. No text in them can end the script they are in."""
+    told = json.dumps(ui).replace("<", "\\u003c")
+    return PAGE.read_text(encoding="utf-8").replace("/* settings */ {}", told, 1).encode()
+
+
+def make_server(ws: Workspace, ui: dict) -> ThreadingHTTPServer:
     class Handler(BaseHTTPRequestHandler):
         timeout = 30  # browsers open connections that they may never use
 
@@ -103,7 +109,7 @@ def make_server(ws: Workspace, port: int) -> ThreadingHTTPServer:
             url = urlsplit(self.path)
             try:
                 if url.path == "/" or url.path.startswith("/d/"):
-                    self._send(200, PAGE.read_bytes(), "text/html; charset=utf-8")
+                    self._send(200, _page(ui), "text/html; charset=utf-8")
                 elif url.path == "/api/overview":
                     self._json(200, overview(ws))
                 elif url.path == "/api/deployment":
@@ -130,4 +136,4 @@ def make_server(ws: Workspace, port: int) -> ThreadingHTTPServer:
         def log_message(self, *args) -> None:
             pass
 
-    return ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    return ThreadingHTTPServer(("127.0.0.1", ui["port"]), Handler)

@@ -27,6 +27,9 @@ setting commented out.
 [ui]
 enabled = true
 port = 8788
+theme = "auto"
+timezone = "local"
+refresh = 5
 
 [defaults]
 calendar = "XNYS"
@@ -59,6 +62,16 @@ The daemon serves the [dashboard](operations.md#dashboard).
 |---|---|---|
 | `enabled` | `true` | Whether the daemon serves the dashboard |
 | `port` | `8788` | Port on `127.0.0.1`. `0` selects a free port, shown by `strata status` |
+| `title` | workspace name | Title of the overview, to tell several dashboards apart |
+| `theme` | `"auto"` | `"light"`, `"dark"`, or `"auto"` to follow the system |
+| `timezone` | `"local"` | Time zone of times and chart dates, such as `"America/New_York"`. `"local"` uses that of the browser |
+| `refresh` | `5` | Seconds between updates, from 1 to 3600 |
+| `rank_by` | `"sharpe"` | Initial ranking: `"sharpe"`, `"total_return"`, `"cagr"`, `"max_drawdown"`, `"volatility"` or `"hit_rate"` |
+| `top` | `20` | Initial number of deployments in the overview chart: 5, 10, 20, 50 or 100 |
+
+`rank_by` and `top` can be changed on the page. The address of the dashboard is not configurable: it
+has no login, so it accepts local connections only. For remote access, see
+[Dashboard](operations.md#dashboard).
 
 Each running daemon needs its own port. If the port is in use, the daemon runs without the dashboard
 and `strata status` shows the reason.

@@ -6,7 +6,6 @@
 <title>Strata</title>
 <style>
 :root{color-scheme:light;--page:#f9f9f9;--surface:#fff;--ink:#191919;--ink2:#666;--grid:#e7e7e7;--axis:#c2c2c2;--border:rgba(11,11,11,.1);--s1:#257de0;--bad:#c42b2c;--good:#1d7a3a}
-@media(prefers-color-scheme:dark){:root{color-scheme:dark;--page:#0b0b0b;--surface:#191919;--ink:#efefef;--ink2:#9c9c9c;--grid:#303030;--axis:#474747;--border:rgba(255,255,255,.1);--s1:#338ced;--bad:#ff7b78;--good:#5fce82}}
 *{box-sizing:border-box}
 body{margin:0;background:var(--page);color:var(--ink);font:14px/1.45 system-ui,sans-serif}
 main{max-width:1360px;margin:0 auto;padding:24px 20px 48px}
@@ -55,6 +54,13 @@ svg text{fill:var(--ink2);font-size:11px;font-variant-numeric:tabular-nums}
 :focus-visible{outline:2px solid var(--s1);outline-offset:2px}
 @media(max-width:820px){.home{grid-template-columns:minmax(0,1fr)}.list{max-height:40vh}}
 </style>
+<style id="dark" media="(prefers-color-scheme:dark)">
+:root{color-scheme:dark;--page:#0b0b0b;--surface:#191919;--ink:#efefef;--ink2:#9c9c9c;--grid:#303030;--axis:#474747;--border:rgba(255,255,255,.1);--s1:#338ced;--bad:#ff7b78;--good:#5fce82}
+</style>
+<script>
+const UI = /* settings */ {};
+if (UI.theme !== "auto") document.getElementById("dark").media = UI.theme === "dark" ? "all" : "not all";
+</script>
 </head>
 <body>
 <main><header id="top"></header><div id="view"></div></main>
@@ -79,7 +85,8 @@ const pct = missing(v => (Math.abs(v) < 5e-4 ? 0 : v * 100).toFixed(1) + "%");
 const num = missing(v => v.toFixed(2));
 const money = missing(v => v.toLocaleString("en-US", {maximumFractionDigits: 0}));
 const qty = missing(v => (+v.toFixed(4)).toLocaleString("en-US", {maximumFractionDigits: 4}));
-const time = missing(v => new Date(v).toLocaleString([], {month: "short", day: "numeric", hour: "2-digit", minute: "2-digit"}));
+const zone = UI.timezone === "local" ? {} : {timeZone: UI.timezone};
+const time = missing(v => new Date(v).toLocaleString([], {...zone, ...(zone.timeZone && {timeZoneName: "short"}), month: "short", day: "numeric", hour: "2-digit", minute: "2-digit"}));
 const sign = v => v == null || Math.abs(v) < 5e-4 ? "" : v > 0 ? "good" : "bad";
 
 /* [label, format, sort direction] */
@@ -91,7 +98,7 @@ const PERIODS = {year: "Year", quarter: "Quarter", month: "Month", week: "Week"}
 const TOPS = [5, 10, 20, 50, 100];
 
 /* ---------- state lives in the URL */
-const DEFAULTS = {rank: "sharpe", top: "20", mode: "all", source: "", by: "month", metrics: "total_return", view: "charts", log: "events"};
+const DEFAULTS = {rank: UI.rank_by, top: String(UI.top), mode: "all", source: "", by: "month", metrics: "total_return", view: "charts", log: "events"};
 let state, name;
 function readUrl() {
   state = {...DEFAULTS, ...Object.fromEntries(new URLSearchParams(location.search))};
@@ -134,7 +141,7 @@ function ticks(lo, hi, n = 5) {
   const raw = (hi - lo) / n || 1, p = 10 ** Math.floor(Math.log10(raw)), step = [1, 2, 5, 10].map(k => k * p).find(s => s >= raw);
   const out = []; for (let v = Math.ceil(lo / step) * step; v <= hi + step * 1e-6; v += step) out.push(v); return out;
 }
-const day = (t, span) => new Date(t).toLocaleDateString([], span > 700 * 864e5 ? {year: "numeric"} : span > 60 * 864e5 ? {month: "short", year: "2-digit"} : {month: "short", day: "numeric"});
+const day = (t, span) => new Date(t).toLocaleDateString([], {...zone, ...(span > 700 * 864e5 ? {year: "numeric"} : span > 60 * 864e5 ? {month: "short", year: "2-digit"} : {month: "short", day: "numeric"})});
 
 /* lines: [{name, t, v}]; the focused one is blue, the rest are context. */
 function lineChart(lines, {height = 340, format = v => v.toFixed(3), focus = () => lines[0]?.name, onhover, onclick} = {}) {
@@ -158,7 +165,7 @@ function lineChart(lines, {height = 340, format = v => v.toFixed(3), focus = () 
       const d = Math.abs(geo.Y(l.v[i]) - y); if (!best || d < best.d) best = {l, i, d}; }
     return best && (lines.length === 1 || best.d < 24) ? best : null;
   };
-  box.onpointermove = e => { const b = nearest(e); box.style.cursor = b && onclick ? "pointer" : ""; if (!b) return hideTip(); onhover?.(b.l.name); tip(e, `${b.l.name}  ${new Date(b.l.t[b.i]).toLocaleDateString()}  ${format(b.l.v[b.i])}`); };
+  box.onpointermove = e => { const b = nearest(e); box.style.cursor = b && onclick ? "pointer" : ""; if (!b) return hideTip(); onhover?.(b.l.name); tip(e, `${b.l.name}  ${new Date(b.l.t[b.i]).toLocaleDateString([], zone)}  ${format(b.l.v[b.i])}`); };
   box.onpointerleave = hideTip; box.onclick = e => { const b = nearest(e); if (b) onclick?.(b.l.name); };
   charts.push(draw); return box;
 }
@@ -189,7 +196,7 @@ function stateOf(d) {
 }
 let focused = "";
 function overview() {
-  document.title = "Strata";
+  document.title = UI.title || "Strata";
   const [label, format, dir] = METRICS[state.rank], shown = data.deployments.filter(d => state.mode === "all" || d.mode === state.mode);
   const value = d => d.metrics[state.rank], ranked = [...shown].sort((a, b) => (value(a) == null) - (value(b) == null) || dir * (value(a) - value(b)) || a.name.localeCompare(b.name));
   const top = +state.top, drawn = ranked.slice(0, top).filter(d => d.curve.t.length > 1);
@@ -197,7 +204,7 @@ function overview() {
   const focus = n => { if (n === focused) return; focused = n; document.querySelectorAll(".row").forEach(r => r.classList.toggle("on", r.dataset.name === n)); redraw(); };
   const row = (d, i) => { const a = el("a", {className: "row" + (d.name === focused ? " on" : ""), href: link(d.name), title: d.name, onpointerenter: () => focus(d.name), onfocus: () => focus(d.name)}, el("span", {className: "sub", textContent: i + 1}), el("span", {}, d.name, " ", d.mode === "live" ? tag("live") : null), el("b", {textContent: format(value(d))})); a.dataset.name = d.name; return el("li", {}, a); };
   const list = el("ul", {className: "list"}, ranked.flatMap((d, i) => i === top ? [el("li", {className: "divider", textContent: "Not charted"}), row(d, i)] : [row(d, i)]));
-  $("top").replaceChildren(el("h1", {textContent: data.workspace}), el("span", {className: "sub good", id: "daemon", textContent: "● Daemon running"}));
+  $("top").replaceChildren(el("h1", {textContent: UI.title || data.workspace}), el("span", {className: "sub good", id: "daemon", textContent: "● Daemon running"}));
   $("view").replaceChildren(
     el("div", {className: "home"},
       el("section", {className: "card side"}, el("div", {className: "bar"},
@@ -270,7 +277,7 @@ async function load() {
     } else { $("top").replaceChildren(el("a", {href: "/", textContent: "← All"})); $("view").replaceChildren(card("Could not load this page", null, el("p", {className: "bad", textContent: problem.message}))); }
   }
 }
-readUrl(); load(); setInterval(() => { if (!document.hidden && document.activeElement?.tagName !== "SELECT") load(); }, 5000);
+readUrl(); load(); setInterval(() => { if (!document.hidden && document.activeElement?.tagName !== "SELECT") load(); }, UI.refresh * 1000);
 </script>
 </body>
 </html>

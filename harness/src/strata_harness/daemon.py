@@ -134,7 +134,7 @@ def _dashboard(ws: Workspace):
     said = {"pid": os.getpid(), "url": None, "problem": None}
     if ui["enabled"]:
         try:
-            server = make_server(ws, ui["port"])
+            server = make_server(ws, ui)
             said["url"] = f"http://127.0.0.1:{server.server_address[1]}"
             threading.Thread(target=server.serve_forever, name="dashboard", daemon=True).start()
             log.info("dashboard: %s", said["url"])

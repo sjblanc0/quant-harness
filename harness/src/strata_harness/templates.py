@@ -90,6 +90,12 @@ SETTINGS = """# Settings for everything here. Remove a "#" to set one, then rest
 [ui]
 # enabled = true
 # port = 8788
+# title = "My desk"         # the name of the workspace by default
+# theme = "auto"            # or "light" or "dark"
+# timezone = "local"        # that of the browser, or a name such as "America/New_York"
+# refresh = 5               # seconds
+# rank_by = "sharpe"
+# top = 20                  # deployments in the overview chart
 """
 
 FILES = {
