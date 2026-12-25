@@ -1,6 +1,7 @@
 """Workspaces, the command line, the daemon and the web page, end to end."""
 
 import json
+import re
 import socket
 import sys
 import threading
@@ -13,7 +14,7 @@ import pandas as pd
 import pytest
 from typer.testing import CliRunner
 
-from strata_harness import Calendar, daemon, daily
+from strata_harness import Calendar, daemon, daily, settings
 from strata_harness.cli import app
 from strata_harness.config import ConfigError, Deployment, Workspace
 from strata_harness.store import Store
@@ -165,7 +166,7 @@ def test_daemon_backs_off_only_when_data_is_late():
 
 def test_web_api_is_local_and_read_only(ws):
     harness("backtest", "example", "--start", "2024-01-01", "--end", "2024-06-30", "-w", ws.root)
-    server = make_server(ws, 0)
+    server = make_server(ws, settings.UI | {"port": 0, "title": "</script>é"})
     port = server.server_address[1]
     threading.Thread(target=server.serve_forever, daemon=True).start()
 
@@ -178,6 +179,13 @@ def test_web_api_is_local_and_read_only(ws):
 
     try:
         assert b"<title>Strata" in get("/") and get("/d/example") == get("/")
+        page = get("/").decode()
+        assert page.count("</script>") == 2  # a title cannot end the script
+        told = json.loads(page.split("const UI = ")[1].split(";\n")[0])
+        assert told["title"] == "</script>é"
+        metrics = page.split("const METRICS = {")[1].split("};")[0]
+        assert set(re.findall(r"(\w+): \[", metrics)) == set(settings.CHOICES["rank_by"])
+        assert f"const TOPS = {list(settings.CHOICES['top'])};" in page
         assert json.loads(get("/api/overview"))["deployments"][0]["name"] == "example"
         series = json.loads(get("/api/deployment?name=example"))["series"]["backtest"]
         assert series["metrics"]["days"] == 124 and len(series["breakdowns"]["month"]) == 6

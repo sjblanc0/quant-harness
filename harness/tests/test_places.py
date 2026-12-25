@@ -157,7 +157,7 @@ def test_settings_go_from_the_system_to_the_deployment(home):
     d = Workspace(mine).deployment("d")
     assert (d.grace, d.cash, d.limits) == ("3m", 7, {"max_gross": 1.0, "max_weight": 0.2})
     assert d.data == {"use": "parquet", "path": str(mine / "bars")}  # nothing left of alpaca
-    assert settings.read(mine)["ui"] == {"enabled": True, "port": 9000}
+    assert settings.read(mine)["ui"] == settings.UI | {"port": 9000}
 
     write(home / "etc" / "deployments" / "d.toml", file.read_text())
     d = Workspace(home / "etc").deployment("d")
@@ -173,6 +173,12 @@ def test_settings_go_from_the_system_to_the_deployment(home):
         ("cash =", "config.toml"),
         ("[ui]\nenabled = 1", "true or false"),
         ("[ui]\nport = 70000", "0 to 65535"),
+        ('[ui]\ntheme = "blue"', "one of auto, light, dark"),
+        ("[ui]\nrefresh = 0", "1 to 3600"),
+        ("[ui]\ntop = 7", "one of 5, 10"),
+        ('[ui]\nrank_by = "luck"', "one of sharpe"),
+        ('[ui]\ntimezone = "Mars/Base"', "America/New_York"),
+        ("[ui]\ntitle = 1", "must be text"),
     ],
 )
 def test_mistakes_in_the_settings_are_explained_and_do_not_stop_a_halt(home, text, message):
@@ -192,8 +198,13 @@ def test_the_documented_settings_are_the_real_ones(home):
     for example in (shown, commented):
         write(home / "config" / "strata" / "config.toml", example)
         found = settings.read(home / "config" / "strata")
-        assert found["ui"] == settings.UI and found["defaults"]["limits"]["max_gross"] == 1.0
+        assert (
+            found["ui"] | {"title": ""} == settings.UI
+            and found["defaults"]["limits"]["max_gross"] == 1.0
+        )
     assert set(found["defaults"]) == settings.DEFAULTS
+    for key in settings.UI:  # each one is in the template and in the reference
+        assert re.search(rf"^{key} = ", commented, re.M) and f"| `{key}` |" in text
 
 
 def test_init_keeps_what_is_there(home):

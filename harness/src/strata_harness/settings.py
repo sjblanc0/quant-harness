@@ -4,13 +4,29 @@ from __future__ import annotations
 
 import tomllib
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from .errors import ConfigError
 from .places import SETTINGS, layers
 
 DEFAULTS = {"calendar", "cash", "grace", "record", "data", "broker", "costs", "limits"}
 TABLES = {"data", "broker", "costs", "limits"}
-UI = {"enabled": True, "port": 8788}
+UI = {
+    "enabled": True,
+    "port": 8788,
+    "title": "",
+    "theme": "auto",
+    "timezone": "local",
+    "refresh": 5,
+    "rank_by": "sharpe",
+    "top": 20,
+}
+CHOICES = {
+    "theme": ("auto", "light", "dark"),
+    "rank_by": ("sharpe", "total_return", "cagr", "max_drawdown", "volatility", "hit_rate"),
+    "top": (5, 10, 20, 50, 100),
+}
+RANGES = {"port": (0, 65535), "refresh": (1, 3600)}
 
 
 def read(root: Path) -> dict:
@@ -35,6 +51,26 @@ def merge(under: dict, over: dict) -> dict:
     return result
 
 
+def _wrong(key: str, value) -> str | None:
+    """What a setting of the dashboard should have been, if it is not that."""
+    kind = type(UI[key])
+    if key in RANGES:
+        low, high = RANGES[key]
+        fine = type(value) is int and low <= value <= high
+        return None if fine else f"a whole number from {low} to {high}"
+    if key in CHOICES:
+        fine = type(value) is kind and value in CHOICES[key]
+        return None if fine else "one of " + ", ".join(map(str, CHOICES[key]))
+    if type(value) is not kind:
+        return "true or false" if kind is bool else "text"
+    if key == "timezone" and value != "local":
+        try:
+            ZoneInfo(value)
+        except (KeyError, ValueError, OSError):
+            return '"local" or a name such as "America/New_York"'
+    return None
+
+
 def _read(path: Path) -> dict:
     try:
         found = tomllib.loads(path.read_text())
@@ -49,11 +85,9 @@ def _read(path: Path) -> dict:
         if extra := sorted(set(values) - known[table]):
             allowed = ", ".join(sorted(known[table]))
             raise ConfigError(f"{path}: [{table}] cannot set {extra}; it takes {allowed}")
-    ui = UI | found.get("ui", {})
-    if type(ui["enabled"]) is not bool:
-        raise ConfigError(f"{path}: enabled in [ui] must be true or false")
-    if type(ui["port"]) is not int or not 0 <= ui["port"] <= 65535:
-        raise ConfigError(f"{path}: port in [ui] must be a number from 0 to 65535")
+    for key, value in found.get("ui", {}).items():
+        if wrong := _wrong(key, value):
+            raise ConfigError(f"{path}: {key} in [ui] must be {wrong}")
     defaults = {k: v for k, v in found.get("defaults", {}).items() if v != {}}
     found["defaults"] = defaults
     for name, value in defaults.items():
