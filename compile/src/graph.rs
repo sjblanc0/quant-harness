@@ -5,9 +5,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 use crate::data::Data;
-use crate::layers::{Blanks, Gives, Kind, Settings, Takes};
+use crate::layers::{Blanks, Gives, Kind, Settings, Slot, Takes, Wants};
 use crate::memory::MEMORY;
-use crate::recipe::{Gaps, Group, IfMissing, Per, Pipe, Recipe, Source as From};
+use crate::recipe::{
+    Gaps, Given, Group, IfMissing, Inputs, Layer, Per, Pipe, Recipe, Source as From,
+};
 use crate::{units, Problems, Result};
 
 /// What the compiler works out from a recipe.
@@ -41,6 +43,8 @@ pub struct Step {
     pub kind: &'static Kind,
     pub settings: Settings,
     pub inputs: Vec<Input>,
+    /// What each input is for, if the layer takes them by name.
+    pub slots: Vec<&'static str>,
     /// Which symbols it compares, and what has to be equal.
     pub among: Option<Input>,
     pub by: Option<Input>,
@@ -58,6 +62,8 @@ pub enum Input {
     Memory(String),
     /// For every symbol, 1 if it is in the group and 0 if not.
     Group(Vec<f64>),
+    /// The same for every symbol and bar.
+    Number(f64),
     /// An earlier step.
     Step(usize),
 }
@@ -76,6 +82,13 @@ enum Source<'a> {
     Layer(&'a str),
     Memory(&'a str),
     Group(&'a str),
+    Number(f64),
+}
+
+/// How a recipe gives an input.
+enum Asked<'a> {
+    Name(&'a str),
+    Number(f64),
 }
 
 /// What flows between layers.
@@ -90,6 +103,8 @@ struct Flow {
     same_bars: bool,
     /// The same for every bar, so it goes with any pipe.
     constant: bool,
+    /// Set if it has more than one value per symbol, which only some layers understand.
+    matrix: Option<Wants>,
 }
 
 /// How inputs refer to a group.
@@ -216,8 +231,13 @@ pub fn check(
             Takes::Four => of.len() == 4,
             Takes::OneOrTwo => of.len() == 1 || of.len() == 2,
             Takes::Any => !of.is_empty(),
+            Takes::Named(_) => true,
         };
-        if !count {
+        let named = named(kind, layer).unwrap_or_else(|e| {
+            note(&place, e);
+            vec![]
+        });
+        if !count && matches!(layer.of, Inputs::Names(_)) {
             note(&place, format!("{} cannot take {} inputs", kind.name, of.len()));
         }
         for (word, given, fits) in
@@ -228,11 +248,24 @@ pub fn check(
             }
         }
         let mut found = vec![];
-        let choice = layer.among.iter().chain(&layer.by).map(|name| (name, Takes::One));
-        for (reference, takes) in of.iter().map(|name| (name, kind.takes)).chain(choice) {
+        let choice =
+            layer.among.iter().chain(&layer.by).map(|name| (Asked::Name(name), Takes::One));
+        let listed = of.iter().map(|name| (Asked::Name(name), kind.takes));
+        let named = named.into_iter().map(|(_, given)| match given {
+            Given::Input(name) => (Asked::Name(name), Takes::One),
+            Given::Number(n) => (Asked::Number(*n), Takes::One),
+        });
+        for (asked, takes) in listed.chain(named).chain(choice) {
+            let reference = match asked {
+                Asked::Name(name) => name,
+                Asked::Number(n) => {
+                    found.push(Source::Number(n));
+                    continue;
+                }
+            };
             let (head, field) = match reference.split_once('.') {
                 Some((head, field)) => (head, Some(field)),
-                None => (reference.as_str(), None),
+                None => (reference, None),
             };
             let wanted = match takes {
                 Takes::Pipe(wanted) => Some(wanted),
@@ -365,6 +398,37 @@ pub fn check(
     plan(recipe, &order, &sources, &groups, kinds, flows)
 }
 
+/// The inputs of a layer that takes them by name, in the order of its slots. Empty for others.
+fn named<'a>(
+    kind: &Kind,
+    layer: &'a Layer,
+) -> std::result::Result<Vec<(&'static Slot, &'a Given)>, String> {
+    let slots = match (kind.takes, &layer.of) {
+        (Takes::Named(slots), Inputs::Named(_)) => slots,
+        (Takes::Named(slots), Inputs::Names(_)) => {
+            let needed = slots.iter().filter(|s| s.required).map(|s| format!("{} = ...", s.name));
+            let needed = needed.collect::<Vec<_>>().join(", ");
+            return Err(format!("{} takes inputs by name, such as of = {{ {needed} }}", kind.name));
+        }
+        (_, Inputs::Named(_)) => return Err(format!("{} takes a list of inputs", kind.name)),
+        _ => return Ok(vec![]),
+    };
+    let Inputs::Named(given) = &layer.of else { unreachable!("just matched") };
+    if let Some(extra) = given.keys().find(|k| !slots.iter().any(|s| s.name == *k)) {
+        let known: Vec<_> = slots.iter().map(|s| s.name).collect();
+        let known = known.join(", ");
+        return Err(format!("{} has no input {extra:?}; it has {known}", kind.name));
+    }
+    if let Some(slot) = slots.iter().find(|s| s.required && !given.contains_key(s.name)) {
+        return Err(format!("{} needs the input {:?}", kind.name, slot.name));
+    }
+    let finite = |given: &Given| !matches!(given, Given::Number(n) if !n.is_finite());
+    if let Some((name, _)) = given.iter().find(|(_, g)| !finite(g)) {
+        return Err(format!("{name} has to be a finite number"));
+    }
+    Ok(slots.iter().filter_map(|s| Some((s, given.get(s.name)?))).collect())
+}
+
 /// For every symbol, 1 if it is in the group and 0 if not.
 fn members(
     recipe: &Recipe,
@@ -432,7 +496,7 @@ fn sort<'a>(sources: &BTreeMap<&'a str, Vec<Source<'a>>>) -> Result<Vec<&'a str>
     for (name, from) in sources {
         let layers = from.iter().filter_map(|s| match s {
             Source::Layer(l) => Some(*l),
-            Source::Pipe(..) | Source::Memory(_) | Source::Group(_) => None,
+            _ => None,
         });
         waiting.insert(name, 0);
         for layer in layers {
@@ -497,14 +561,19 @@ fn flow(
                     pipe: Some(MEMORY.to_string()),
                     same_bars: true,
                     constant: false,
+                    matrix: None,
                 },
-                Source::Group(_) => Flow {
-                    per: Per::Symbol,
+                Source::Group(_) | Source::Number(_) => Flow {
+                    per: match source {
+                        Source::Group(_) => Per::Symbol,
+                        _ => Per::Market,
+                    },
                     weights: false,
                     blank: false,
                     pipe: None,
                     same_bars: true,
                     constant: true,
+                    matrix: None,
                 },
                 Source::Pipe(name, _) => {
                     let pipe = &recipe.pipes[*name];
@@ -515,6 +584,7 @@ fn flow(
                         same_bars: pipe.gaps == Gaps::Keep,
                         pipe: (pipe.every != "irregular").then(|| name.to_string()),
                         constant: false,
+                        matrix: None,
                     }
                 }
             })
@@ -549,18 +619,43 @@ fn flow(
             let what = if odd.weights { "weights" } else { "one for the market" };
             note(format!("among and by take one value per symbol, not {what}"));
         }
+        let slots = match kind.takes {
+            Takes::Named(_) => named(kind, layer).unwrap_or_default(),
+            _ => vec![],
+        };
+        for (i, input) in inputs.iter().enumerate() {
+            let slot = slots.get(i).map(|(slot, _)| *slot);
+            let wanted =
+                slot.map(|s| s.wants).filter(|w| matches!(w, Wants::Risk | Wants::Factors));
+            if input.matrix != wanted {
+                let what =
+                    slot.map_or(kind.name.to_string(), |s| format!("{}: {}", kind.name, s.name));
+                note(match wanted {
+                    Some(Wants::Risk) => format!("{what} takes a layer of type covariance"),
+                    Some(_) => format!("{what} takes a layer of type factors or loadings"),
+                    None => format!("{what} cannot take several values per symbol, as covariance, factors and loadings give"),
+                });
+            }
+            if slot.is_some_and(|s| s.wants == Wants::Market) && input.per == Per::Symbol {
+                note(format!("{}: {} is one value for the market", kind.name, slot.unwrap().name));
+            }
+        }
+        if slots.iter().any(|(s, _)| s.name == "cost")
+            && !slots.iter().any(|(s, _)| s.name == "held")
+        {
+            note("optimize: cost is for changes from held, which is not given".into());
+        }
         if kind.name == "residual" && own.len() < 2 {
             note(
                 "residual takes what to explain, and at least one input to explain it with".into(),
             );
         }
-        if kind.name == "exposures" {
-            if own[0].per != Per::Market || own[1].per != Per::Symbol {
-                note("exposures takes a series for the market, then one for each symbol".into());
-            }
-            if pipe.is_some() && !main.same_bars {
-                note("exposures needs every symbol to have the same bars: gaps = \"keep\"".into());
-            }
+        if kind.name == "exposures" && (own[0].per != Per::Market || own[1].per != Per::Symbol) {
+            note("exposures takes a series for the market, then one for each symbol".into());
+        }
+        if kind.lines_up() && pipe.is_some() && !main.same_bars {
+            let what = "needs every symbol to have the same bars: gaps = \"keep\"";
+            note(format!("{} {what}", kind.name));
         }
         if settings.together() && !per_symbol {
             note(format!("{} takes symbols together, but no input has any", kind.name));
@@ -591,13 +686,18 @@ fn flow(
             _ => Per::Market,
         };
         let weights = kind.gives == Gives::Weights;
+        let matrix = match kind.gives {
+            Gives::Risk => Some(Wants::Risk),
+            Gives::Factors => Some(Wants::Factors),
+            _ => None,
+        };
         let blank = blank && kind.blanks == Blanks::Pass;
         let same_bars = pipe.is_some() && main.same_bars;
         let steps = !kind.newest_only && (same_bars || !kind.needs_same_bars);
         let pipe = pipe.filter(|_| steps);
         flows.insert(
             name.to_string(),
-            Flow { per, weights, blank, pipe, same_bars, constant: false },
+            Flow { per, weights, blank, pipe, same_bars, constant: false, matrix },
         );
     }
     for (name, saved) in &recipe.memory {
@@ -605,6 +705,12 @@ fn flow(
             let gives = if saved.per == Per::Market { "one per symbol" } else { "a single value" };
             problems.push(format!("memory {name:?}: layer {:?} gives {gives}", saved.layer));
         }
+    }
+    for (name, saved) in recipe.memory.iter().filter(|(_, s)| flows[&s.layer].matrix.is_some()) {
+        problems.push(format!(
+            "memory {name:?}: layer {:?} gives several values per symbol",
+            saved.layer
+        ));
     }
     let output = recipe.output.weights.as_str();
     if !flows[output].weights {
@@ -644,7 +750,7 @@ fn plan<'a>(
             let bars = match source {
                 Source::Layer(layer) => layer_bars.entry(layer).or_default(),
                 Source::Memory(name) => memory.entry(name.to_string()).or_default(),
-                Source::Group(_) => continue,
+                Source::Group(_) | Source::Number(_) => continue,
                 Source::Pipe(pipe, _) => {
                     if kind.takes == Takes::Field {
                         let past = sessions.entry(pipe).or_default();
@@ -662,7 +768,7 @@ fn plan<'a>(
             let touched = sources[name].iter().any(|source| match source {
                 Source::Layer(layer) => reached.contains(layer),
                 Source::Pipe(p, _) => p == pipe,
-                Source::Memory(_) | Source::Group(_) => false,
+                Source::Memory(_) | Source::Group(_) | Source::Number(_) => false,
             });
             if touched {
                 reached.insert(name);
@@ -684,6 +790,7 @@ fn plan<'a>(
             Source::Layer(layer) => vec![Input::Step(place[layer])],
             Source::Memory(name) => vec![Input::Memory(name.to_string())],
             Source::Group(name) => vec![Input::Group(groups[name].clone())],
+            Source::Number(n) => vec![Input::Number(*n)],
             Source::Pipe(pipe, fields) => {
                 fields.iter().map(|f| Input::Field(pipe.to_string(), f.to_string())).collect()
             }
@@ -691,7 +798,9 @@ fn plan<'a>(
         let mut inputs: Vec<Input> = inputs.collect();
         let by = layer.by.as_ref().and_then(|_| inputs.pop());
         let among = layer.among.as_ref().and_then(|_| inputs.pop());
+        let slots = named(kind, layer).unwrap_or_default();
         Step {
+            slots: slots.iter().map(|(slot, _)| slot.name).collect(),
             name: name.to_string(),
             kind,
             settings,

@@ -6,6 +6,7 @@
 
 mod bytes;
 mod cli;
+mod construct;
 mod data;
 mod file;
 mod formula;

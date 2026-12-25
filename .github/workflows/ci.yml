@@ -30,7 +30,7 @@ jobs:
         working-directory: compile/python
         run: |
           uv sync --locked
-          uv pip install --torch-backend cpu torch onnx onnxscript lightgbm
+          uv pip install --torch-backend cpu torch onnx onnxscript lightgbm scipy
           uv run --no-sync pytest -q -W ignore
   test:
     runs-on: ubuntu-latest
