@@ -146,7 +146,7 @@ def test_networks_that_cannot_be_compiled():
 
 
 def test_the_guide_works(tmp_path, monkeypatch):
-    guide = (Path(__file__).parents[3] / "docs" / "compile-a-model.md").read_text()
+    guide = (Path(__file__).parents[3] / "docs" / "compiling-models.md").read_text()
     *steps, network = re.findall(r"```python\n(.*?)```", guide, re.S)
     monkeypatch.chdir(tmp_path)
     done = {}

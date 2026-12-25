@@ -337,7 +337,7 @@ def test_schedules_are_read_as_written(text, label):
 
 
 def test_a_model_compiled_as_in_the_guide_trades(tmp_path, monkeypatch):
-    guide = (Path(__file__).parents[2] / "docs" / "compile-a-model.md").read_text()
+    guide = (Path(__file__).parents[2] / "docs" / "compiling-models.md").read_text()
     *steps, _ = re.findall(r"```python\n(.*?)```", guide, re.S)  # the last one needs PyTorch
     monkeypatch.chdir(tmp_path)
     done = {}

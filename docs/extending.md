@@ -1,9 +1,19 @@
-# Extending the harness
+# Extending
 
-Anything named with `use = "package.module:Name"` is imported from your workspace or an installed
-package, and receives the other keys of its table as arguments. There is nothing to register.
+Custom components are Python objects referenced by import path:
 
-## A data source
+```toml
+[data]
+use = "package.module:Name"
+option = "value"
+```
+
+The object is imported from the workspace or an installed package. The other keys of the table are
+passed as arguments. No registration is required.
+
+## Data sources
+
+A data source provides prices for `[data]`:
 
 ```python
 class MySource:
@@ -11,55 +21,48 @@ class MySource:
         self.freq = freq
 
     def fetch(self, symbols, start, end):
-        """Rows of time, symbol, open, high, low, close, volume, adjusted for splits."""
+        """Return time, symbol, open, high, low, close and volume, adjusted for splits."""
 ```
 
-`time` is the session date for daily bars, and the bar's start for intraday bars. Unfinished bars
-and bars outside the regular session are dropped for you. Intraday bars should start at the open.
+`time` is the session date for daily bars and the start of the bar for intraday bars. Unfinished bars
+and bars outside regular trading hours are discarded. Intraday bars should be aligned to the open.
 
-## A feed
+## Feeds
 
-A feed delivers the values of one pipe of a [Strata model](../compile/README.md). Any data
-source above is a feed too, once it has `fields`.
+A feed provides data for one pipe of a Strata model. See [Custom feeds](custom-feeds.md).
 
-Your own is a class with `freq`, `fields` and `fetch`: see [Write a feed](your-own-feed.md).
+A data source that defines `fields` can also be used as a feed.
 
-| Built in | Delivers |
-|---|---|
-| `alpaca` | open, high, low, close, volume |
-| `alpaca-quotes` | the bid and ask standing at the end of each bar |
-| `parquet` | any columns of a file or folder at `path` |
-| `synthetic` | made-up bars, bid and ask |
+## Brokers
 
-Built-in feeds take their bar length from the pipe. `alpaca-quotes` makes one request for each symbol
-and bar, which suits live trading; for a backtest, collect quotes in a parquet file. Both Alpaca feeds
-use the free `feed = "iex"`, a single exchange whose bid and ask are often wider than the whole
-market's. Use `feed = "sip"` if the model was trained on quotes from all exchanges.
+Implement the `Broker` class in [`broker.py`](../harness/src/strata_harness/broker.py). The constructor
+receives `live=True` or `live=False`. See [`alpaca.py`](../harness/src/strata_harness/alpaca.py) for a
+complete implementation.
 
-## A broker
+- `submit` must be idempotent. Submitting the same `order.id` twice must place one order.
+- `sync` must report each fill exactly once, including across restarts. Use `save` and `restore` to
+  persist the required state.
 
-Implement `Broker` from [`broker.py`](../harness/src/strata_harness/broker.py);
-[`alpaca.py`](../harness/src/strata_harness/alpaca.py) is a complete example. The constructor receives
-`live=True` or `False`. Two rules matter most:
+## Tables
 
-- `submit` must be safe to repeat: the same `order.id` trades once.
-- `sync` reports each fill once, across restarts. `save` and `restore` carry what that takes.
-
-## An extra table
+A table is an additional dataset for Python models, available as `ctx.table("earnings")`:
 
 ```toml
 [tables.earnings]
-use = "models.tables:earnings"    # a function returning a DataFrame; or path = "x.parquet"
+use = "models.tables:earnings"
 ```
 
-Index it by the moment each row became **known**, with a timezone. That is what keeps the future
-out of a backtest.
+`use` refers to a function that returns a DataFrame. For a Parquet file, set `path` instead.
 
-## A trainer
+The index must be the time at which each row became known, with a time zone. Rows after the decision
+time are not visible to the model.
 
-Anything with `fit(ctx)`, named in `[refit]`: see [refitting.md](refitting.md).
+## Trainers
 
-## An input of your own that may be late
+A trainer implements `fit(ctx)`. See [Using a separate trainer](refitting.md#using-a-separate-trainer).
 
-A model that reads something the harness does not manage can override `ready(ctx)` and raise
-`strata_harness.data.StaleData` while it is missing. The decision then waits, up to `grace`.
+## External inputs
+
+A model that reads data outside the harness can override `ready(ctx)` and raise
+`strata_harness.data.StaleData` while the data is unavailable. The decision is retried until `grace`
+expires.

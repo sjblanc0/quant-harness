@@ -1,4 +1,4 @@
-//! What a person writes: pipes, layers and an output. See README.md.
+//! What a person writes: pipes, layers and an output. See docs/strata-format.md.
 
 use std::collections::BTreeMap;
 
