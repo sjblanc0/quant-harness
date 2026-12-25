@@ -106,6 +106,7 @@ class Loaded:
 class Exported(Model):
     """Runs whichever version is in charge. All it knows about the model comes from the file."""
 
+    trainer: Any = None  # if it is trained here
     window = "10D"  # the bars only price the portfolio: the model's inputs come from its pipes
 
     def __init__(
@@ -139,6 +140,8 @@ class Exported(Model):
 
     def prepare(self, start: pd.Timestamp, end: pd.Timestamp) -> None:
         self.period, self._pipes = (start, end), {}
+        if self.trainer:
+            self.trainer.replaying = True
 
     def ready(self, ctx: Context) -> None:
         if ctx.fitted is None or self._flat(ctx):

@@ -252,7 +252,7 @@ def test_settings(tmp_path):
     assert engine.model.refit.label == "daily at open-1h"
     assert engine.when.label == "every 30m from open+30m to close"
     for feeds, message in (
-        ('[refit]\nuse = "x:Y"', "trained elsewhere"),
+        ('[refit]\nuse = "x:Y"', "give a command"),
         ("[params]\nn = 1", "Python models"),
         ('[feeds.bars]\nuse = "synthetic"\nfreq = "1m"', "it is needed by r, book"),
         ('[feeds.quotes]\nuse = "synthetic"', "no such pipe"),

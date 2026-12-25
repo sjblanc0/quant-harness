@@ -28,6 +28,7 @@ written by the daemon.
 |---|---|
 | `strata.db` | Decisions, orders, equity, model versions and the saved values of models |
 | `collected/` | [Data collected from feeds](collected-data.md) |
+| `training/` | Log of the latest [training](refitting.md#strata-models), and its inputs while it runs |
 | `daemon.log` | Log of a daemon started with `strata up -d` |
 | `daemon.lock` | Prevents two daemons from running for the same location |
 
@@ -247,7 +248,8 @@ A decision that exceeds `max_gross` or `max_weight` is rejected as a whole.
 | Key | Default | Description |
 |---|---|---|
 | `keep` | `5` | Number of model versions to keep |
-| `at` | `"open-45m"` | Strata models: when to check for a new version each day |
+| `at` | `"open-45m"` | Strata models: when to check for a new file each day |
+| `run`, `when` | none | Strata models: the command that [trains the model](refitting.md#strata-models), and its schedule. Other keys are described there |
 | `use` | none | Python models: a [trainer](refitting.md#using-a-separate-trainer). Other keys are passed to it |
 
 ### `[tables.NAME]`

@@ -145,6 +145,22 @@ def monthly(at: str = "close+5m", on: str = "last") -> Schedule:
     return _periodic("M", "monthly", at, on)
 
 
+def refit_schedule(text: str, cal: Calendar) -> Schedule:
+    """ "daily at close+2h", "every 5 sessions at close+2h", or "weekly at close+2h" and "monthly
+    at close+2h", which mean the last session of each."""
+    found = re.fullmatch(r"(daily|weekly|monthly|every (\d+) sessions) at (.+)", text.strip())
+    if not found or found[2] == "0":
+        raise ValueError(
+            f"when = {text!r}: use daily, weekly, monthly or every 5 sessions, "
+            'and a time, such as "monthly at close+2h"'
+        )
+    how, count, at = found.groups()
+    cal.resolve(at, cal._hours.index[-1])  # is it a time at all?
+    if count:
+        return daily(at, int(count))
+    return {"daily": daily, "weekly": weekly, "monthly": monthly}[how](at)
+
+
 def intraday(every: str, start: str = "open", end: str = "close") -> Schedule:
     step = pd.Timedelta(every)
     if step <= pd.Timedelta(0):

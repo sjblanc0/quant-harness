@@ -8,11 +8,11 @@ import logging
 import re
 import sys
 import tomllib
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, fields
 from functools import partial
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import pandas as pd
 
@@ -27,6 +27,9 @@ from .feeds import IRREGULAR, Connection, FeedError, Pipes, misfits
 from .model import Model
 from .schedule import Calendar, calendar
 from .store import Store
+
+if TYPE_CHECKING:
+    from .training import Trainer
 
 log = logging.getLogger("strata_harness")
 MODES = ("paper", "live")
@@ -48,11 +51,13 @@ def load_object(path: str) -> Any:
 class FeedInUse:
     """A feed that a deployment connects to a pipe."""
 
+    name: str  # of the pipe
     about: dict  # what tells it apart from other feeds
     feed: Any
     pipe: dict
     plan: dict
     symbols: list[str]
+    names: Mapping[str, str]  # by field of the pipe: the feed's name for it, if it differs
 
 
 @dataclass
@@ -121,6 +126,10 @@ class Deployment:
     def cal(self) -> Calendar:
         return calendar(self.calendar)
 
+    @property
+    def workspace(self) -> Workspace:
+        return Workspace(self.root)
+
     def _load(self, path: str) -> Any:
         """Import something of yours: from the workspace, or an installed package."""
         if str(self.root) not in sys.path:
@@ -133,15 +142,22 @@ class Deployment:
         name, use = self.model, options.pop("use", None)
         if not _is_class(self.model):
             if use:
-                raise ConfigError("[refit] use: a model exported elsewhere is trained elsewhere")
+                raise ConfigError(
+                    f"[refit] use is for Python models; to train {SUFFIX} files, "
+                    'give a command: run = "python train.py"'
+                )
             if self.params:
                 raise ConfigError(f"[params] are for Python models: a {SUFFIX} file has its own")
             path = _model_path(self.model, self.root)
             connect = partial(self.build_pipes, made={})
             model = Exported(connect, self.symbols, self.cal, _sound(path))
-            trainer = _make(partial(Versions, path), options, "refit")
+            trainer = self.build_trainer() or _make(partial(Versions, path), options, "refit")
+            if "run" in options:
+                model.trainer = trainer
             model.fit, model.refit = trainer.fit, trainer.when
             return model
+        if "run" in options:
+            raise ConfigError(f"[refit] run is for {SUFFIX} models; use a trainer or fit() instead")
         model = _make(self._load(name), self._paths(self.params), "params")
         if not isinstance(model, Model):
             raise ConfigError(f"{name} is not a strata_harness.Model")
@@ -154,6 +170,18 @@ class Deployment:
         elif options:
             raise ConfigError(f"[refit] {sorted(options)} need a trainer: use = 'module:Name'")
         return model
+
+    def build_trainer(self) -> Trainer | None:
+        """What trains a Strata model, if [refit] has a command for it."""
+        from .training import Trainer
+
+        options = {k: v for k, v in self.refit.items() if k != "keep"}
+        if _is_class(self.model) or "run" not in options:
+            return None
+        if "when" not in options:
+            raise ConfigError('[refit] run needs a schedule, such as when = "monthly at close+2h"')
+        path = _model_path(self.model, self.root)
+        return _make(partial(Trainer, self, path), options, "refit")
 
     def build_market(self, window: str) -> Market:
         source = self._connect(self.data, "data")
@@ -186,7 +214,8 @@ class Deployment:
                 "use": use, "options": options, "freq": feed.freq, "calendar": self.calendar,
                 "per": getattr(feed, "per", "symbol"),
             }  # fmt: skip
-            found.append(FeedInUse(which, feed, pipe, plans[name], about["universe"]))
+            symbols = about["universe"]
+            found.append(FeedInUse(name, which, feed, pipe, plans[name], symbols, connection.names))
         return found
 
     def _connections(self, model: dict, made: dict) -> dict[str, tuple[Connection, dict]]:

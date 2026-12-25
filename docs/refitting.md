@@ -3,10 +3,137 @@
 Models can be retrained on a schedule. The harness runs the fit, activates the result and keeps
 earlier versions for rollback.
 
-This page covers Python models. For compiled models, see
-[Updating a model](deploying-models.md#updating-a-model).
+| Model | How it is retrained |
+|---|---|
+| Strata model | [A command](#strata-models) that gets the collected data and saves a new `.strata` file |
+| Python model | [A `fit` method](#training-within-the-model) or [a trainer](#using-a-separate-trainer) |
+
+[Execution](#execution) and [versions](#versions-and-rollback) are the same for both. Strata models can also be
+trained elsewhere and [installed as a new file](deploying-models.md#updating-a-model).
+
+## Strata models
+
+The harness starts a command of yours, gives it the [data it collected](collected-data.md) and activates the
+model that the command saves. It knows nothing else about the training. The command can use any language,
+library or Python environment.
+
+```toml
+# deployments/day-1.toml
+model = "day-1"
+
+[refit]
+run = "/home/me/research/.venv/bin/python train.py"
+when = "monthly at close+2h"
+keep = 5
+rounds = 300        # any other key is passed on to the training
+```
+
+```python
+# train.py, in the workspace
+from pathlib import Path
+
+import lightgbm as lgb
+import strata
+
+job = strata.job()
+bars = job.read("bars")  # a DataFrame: time, symbol, known_at and the fields
+features, target = prepare(bars)  # your code
+ranker = lgb.train(
+    {"objective": "regression"},
+    lgb.Dataset(features, target),
+    num_boost_round=job.options["rounds"],
+)
+
+job.save(
+    strata.build(
+        Path("recipe.toml").read_text(),
+        universe=job.symbols,
+        through=job.through,
+        data={"ranker": ranker},
+    )
+)
+```
+
+### Settings
+
+| Key in `[refit]` | Default | Description |
+|---|---|---|
+| `run` | required | The command, as text or a list. It is not run in a shell. The working directory is the workspace |
+| `when` | required | `"daily at TIME"`, `"weekly at TIME"`, `"monthly at TIME"` or `"every N sessions at TIME"`. Weekly and monthly mean the last session of the period. `TIME` is relative to the session, such as `close+2h`, or a time at the exchange, such as `18:00` |
+| `history` | everything collected | How far back the data goes, such as `"1500D"` |
+| `timeout` | `"12h"` | Stops a training that takes longer |
+| `keep` | `5` | Number of versions to keep |
+| `at` | `"open-45m"` | When to look for a [new file](#a-new-file) each day |
+| Other keys | | Passed on as `job.options` |
+
+### The job
+
+`strata.job()` returns the current training. It is part of the `strata` package, and `read` also needs pandas and
+pyarrow.
+
+| Name | Description |
+|---|---|
+| `job.read(pipe, columns=None)` | Data of a pipe as a DataFrame, sorted by time and symbol |
+| `job.files(pipe)` | Its Parquet files, oldest first, for data that does not fit in memory |
+| `job.pipes` | Names of the pipes |
+| `job.symbols` | Symbols of the current model |
+| `job.through` | Last completed session, for `strata.build` |
+| `job.options` | Other keys of `[refit]` |
+| `job.current()` | The model in charge |
+| `job.save(model)` | Hands over the new model |
+
+The data contains only what was known when the training was due. It has all fields of the feed, under the names that
+the pipe uses. `time` is in UTC. For daily bars it is the open of the session.
+
+Commands in other languages read the file that the environment variable `STRATA_JOB` points to. It is a JSON file
+with the same information. Paths in it are relative to its directory. The new model is written to `output`.
+
+### Results
+
+| The command | Result |
+|---|---|
+| Saves a model | The model is checked and activated |
+| Ends without saving one | The current model stays active. Use this if a new model is not good enough |
+| Fails, or takes longer than `timeout` | The current model stays active, and the error is recorded |
+
+A model is rejected if it is damaged, does not match the feeds, has symbols that the deployment does not trade, or
+claims to be trained on later data than it was given.
+
+`strata log NAME` shows the result of each training. The output of the latest one is in
+`training/NAME@MODE.log` in the data directory.
+
+### Trying it out
+
+```sh
+strata collect day-1 --since 2020-01-01     # get the history that the feeds have
+strata train day-1 --inputs job             # write what a training would get to ./job
+strata train day-1 --out new.strata         # train now and only save the result
+strata refit day-1                          # train now and activate the result
+```
+
+With the directory from `--inputs`, the script can be developed in a notebook: `strata.job("job")`.
+
+### A new file
+
+A deployment starts with the file that `model` refers to. If the file is replaced later, for example with
+`strata install`, the new file is activated at the next daily check or refit, and replaces the version trained here.
+Do this after changing the recipe or the symbols.
+
+### Backtests
+
+A backtest runs the command at every date on which it would have been due, with the data known at that time. The first
+model is the file if it had been trained by then. Otherwise, the command trains the first model too. Backtests need
+[collected history](collected-data.md#collecting-history).
+
+### Resources
+
+The command runs in its own process with low priority, and stops when the daemon stops. A training that was interrupted
+starts again with the daemon. During the training, its inputs need additional disk space, up to the size of the
+collected data of its pipes. The keys of the live account are not passed on to the command.
 
 ## Training within the model
+
+This section and the next are about Python models.
 
 Define a `refit` schedule and a `fit` method:
 
@@ -26,7 +153,7 @@ class MyModel(Model):
         return weights_from(ctx.fitted, ctx.history("close", 60))
 ```
 
-`fit` can access prices and tables up to `ctx.now`, but not the portfolio. It can return any object
+`fit` can access prices and tables up to `ctx.now` and the active model as `ctx.fitted`, but not the portfolio. It can return any object
 that Python can pickle.
 
 If the result is expensive to unpack, define `load`. It runs once when a version is activated, and its
@@ -91,6 +218,8 @@ To reject a result, raise an exception in `fit`. The current version stays activ
             raise ValueError("validation failed")
         return model
 ```
+
+To keep the current version without recording an error, raise `strata_harness.NoNewModel`.
 
 ## Versions and rollback
 

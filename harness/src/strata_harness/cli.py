@@ -27,6 +27,7 @@ from .collector import collect as collect_feed
 from .collector import wanted
 from .config import ConfigError, Deployment, Workspace, _make, newest
 from .exported import SUFFIX, _strata
+from .model import NoNewModel
 from .report import breakdown, metrics
 from .templates import FILES, SETTINGS
 
@@ -550,6 +551,39 @@ def refit(name: str, workspace: Root = None) -> None:
         raise ConfigError(f"{name} has nothing to fit")
     ws.store().set(d.key, "refit", True)
     out.print(f"{name} refits within a minute if the daemon is running, or when it next starts.")
+
+
+@app.command()
+def train(
+    name: str,
+    file: Annotated[
+        Path | None, typer.Option("--out", "-o", help="Where to save it; NAME.strata by default.")
+    ] = None,
+    inputs: Annotated[
+        Path | None, typer.Option(help="Only write what the training gets to this new folder.")
+    ] = None,
+    workspace: Root = None,
+) -> None:
+    """Train a .strata model now and save it to a file, without putting it in charge."""
+    ws = _open(workspace)
+    trainer = ws.deployment(name).build_trainer()
+    if trainer is None:
+        raise ConfigError(f"{name} has no command to train it: set run and when in [refit]")
+    if inputs:
+        if inputs.exists():
+            raise ConfigError(f"{inputs} is there already")
+        about = trainer.prepare(inputs, daemon.utcnow())
+        return out.print(f"{inputs}: {', '.join(about['pipes'])} through {about['through']}")
+    file = file or Path(f"{name}{SUFFIX}")
+    try:
+        data = trainer.train(daemon.utcnow(), None, show=True)
+    except NoNewModel as why:
+        raise ConfigError(str(why)) from why
+    except (OSError, ValueError, RuntimeError) as problem:
+        raise ConfigError(str(problem)) from problem
+    file.write_bytes(data)
+    through = _strata().from_bytes(data).through
+    out.print(f"Saved {file}, trained through {through}. To use it, install it.", soft_wrap=True)
 
 
 @app.command()
