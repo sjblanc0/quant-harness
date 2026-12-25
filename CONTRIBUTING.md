@@ -56,3 +56,8 @@ editing the documentation.
 - Open a pull request against `main`. Direct pushes are not accepted.
 - Keep each pull request to one change, and include tests for new behavior.
 - Do not commit trained models, private strategies, market data or credentials.
+
+## License
+
+By contributing, you agree that your contributions are licensed under the
+[GNU General Public License v3.0 or later](LICENSE).

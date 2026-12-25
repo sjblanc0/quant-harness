@@ -3,6 +3,8 @@ name = "strata-compile"
 version = "0.1.0"
 description = "Compile layered trading models into .strata files, and run them."
 requires-python = ">=3.11"
+license = "GPL-3.0-or-later"
+license-files = ["LICENSE"]
 dependencies = ["numpy>=1.26"]
 
 [project.optional-dependencies]
@@ -12,7 +14,7 @@ torch = ["torch>=2.6", "onnx>=1.17", "onnxscript>=0.3"]  # to build from PyTorch
 dev = ["pytest>=8"]
 
 [build-system]
-requires = ["maturin>=1.7,<2"]
+requires = ["maturin>=1.9.2,<2"]
 build-backend = "maturin"
 
 [tool.maturin]

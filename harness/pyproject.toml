@@ -3,6 +3,8 @@ name = "strata-harness"
 version = "0.1.0"
 description = "Run any trading model on a schedule: backtest, paper and live with the same code."
 requires-python = ">=3.11"
+license = "GPL-3.0-or-later"
+license-files = ["LICENSE"]
 dependencies = [
     "exchange-calendars>=4.5",
     "numpy>=1.26",
@@ -27,7 +29,7 @@ dev = ["pytest>=8", "ruff>=0.6", "strata-compile"]
 strata-compile = { path = "../compile/python" }
 
 [build-system]
-requires = ["hatchling"]
+requires = ["hatchling>=1.27"]
 build-backend = "hatchling.build"
 
 [tool.hatch.metadata]

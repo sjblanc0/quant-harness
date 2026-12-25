@@ -114,3 +114,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for development setup and the pull reques
 
 This software is provided for research and educational purposes and is not investment advice. Trading
 involves risk of loss.
+
+## License
+
+strata-harness is licensed under the [GNU General Public License v3.0 or later](LICENSE).
