@@ -33,6 +33,9 @@ pub struct Pipe {
     pub every: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_age: Option<String>,
+    /// How far back to look for the earlier values of irregular data.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub history: Option<String>,
     #[serde(default)]
     pub if_missing: IfMissing,
     #[serde(default, skip_serializing_if = "Gaps::skipped")]

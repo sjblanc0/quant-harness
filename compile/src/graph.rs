@@ -70,7 +70,7 @@ pub enum Input {
 
 /// What a pipe with `from = "clock"` can have. Days of the week count from Monday, which is 0,
 /// and sessions from a fixed day long ago.
-const CLOCK: &[&str] = &["sessions", "minutes", "weekday", "day", "month", "year"];
+const CLOCK: &[&str] = &["sessions", "minutes", "weekday", "day", "month", "year", "days"];
 
 /// The most bars of one pipe that a decision may need.
 const MOST_BARS: usize = 1_000_000;
@@ -147,6 +147,15 @@ pub fn check(
             Some(Ok(_)) if step.is_some() => note(
                 &place,
                 "max_age is for irregular data: a regular pipe only ever uses the bar that just ended".into(),
+            ),
+            _ => {}
+        }
+        match pipe.history.as_deref().map(units::duration) {
+            Some(Err(e)) => note(&place, format!("history = {e}")),
+            Some(Ok(_)) if step.is_some() => note(
+                &place,
+                "history is for irregular data: how many bars are needed follows from the layers"
+                    .into(),
             ),
             _ => {}
         }
@@ -466,8 +475,10 @@ fn built_in(pipe: &Pipe) -> std::result::Result<(), String> {
         }
         From::Clock => ("clock", &[(Per::Market, CLOCK)]),
     };
-    if pipe.every != "irregular" || pipe.max_age.is_some() {
-        return Err(format!("from = {from:?} goes with every = \"irregular\" and no max_age"));
+    if pipe.every != "irregular" || pipe.max_age.is_some() || pipe.history.is_some() {
+        return Err(format!(
+            "from = {from:?} goes with every = \"irregular\", and no max_age or history"
+        ));
     }
     let known = forms.iter().find(|(per, _)| *per == pipe.per).map_or(&[][..], |(_, f)| f);
     match pipe.fields.iter().find(|f| !known.contains(&f.as_str())) {
@@ -582,7 +593,8 @@ fn flow(
                         weights: false,
                         blank: pipe.if_missing == IfMissing::Blank || pipe.gaps == Gaps::Keep,
                         same_bars: pipe.gaps == Gaps::Keep,
-                        pipe: (pipe.every != "irregular").then(|| name.to_string()),
+                        // What the harness fills itself is only known for now.
+                        pipe: (pipe.from == From::Feed).then(|| name.to_string()),
                         constant: false,
                         matrix: None,
                     }
@@ -679,6 +691,12 @@ fn flow(
         }
         if settings.within_session() && pipe.as_deref() == Some(MEMORY) {
             note("the memory has no sessions, so within does not apply".into());
+        }
+        let irregular = |p: &String| recipe.pipes.get(p).is_some_and(|p| p.every == "irregular");
+        if (settings.within_session() || kind.takes == Takes::Field)
+            && pipe.as_ref().is_some_and(irregular)
+        {
+            note(format!("{} is about sessions, which irregular data does not have", kind.name));
         }
         let per = match kind.gives {
             Gives::Market if layer.by.is_none() => Per::Market,

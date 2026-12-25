@@ -69,12 +69,43 @@ if_missing = "blank"
 | `per` | required | `"symbol"`, or `"market"` for one series shared by all symbols |
 | `every` | required | Bar length, or `"irregular"` |
 | `if_missing` | `"wait"` | Behavior when data is missing. See [Missing data](deploying-models.md#missing-data) |
-| `max_age` | none | Irregular pipes: maximum age of a value, measured from the time it describes |
+| `max_age` | none | Irregular pipes: maximum age of the latest value, measured from the time it describes |
+| `history` | see [Reports](#reports) | Irregular pipes: how far back to look for earlier values |
 | `gaps` | | `"keep"` retains rows with missing values. See [Gaps](#gaps) |
 | `from` | | `"portfolio"` or `"clock"`. See [Built-in pipes](#built-in-pipes) |
 
 Pipes can have different bar lengths. A layer sees the latest value of each pipe that was known at the
 time of the decision.
+
+### Reports
+
+The bars of an irregular pipe are the values it received, such as quarterly reports. Layers look back over them as
+over any other bars:
+
+```toml
+[pipes.reports]
+fields = ["revenue", "time"]
+per = "symbol"
+every = "irregular"
+max_age = "200D"
+history = "1500D"
+if_missing = "blank"
+
+[layers]
+revenue_ttm    = { type = "rolling_sum", of = "reports.revenue", window = 4 }
+revenue_growth = { type = "return", of = "reports.revenue", bars = 4 }
+report_age     = { type = "formula", of = ["now.days", "reports.time"], value = "now.days - reports.time" }
+```
+
+- Only values known at the time of the decision count. A correction replaces the value with the same `time`.
+- `max_age` applies to the latest value. If that is too old, the symbol has no values.
+- `history` limits how far back earlier values are requested from the feed. The default is 730 days, or 120 days
+  for each value needed if that is longer.
+- Every irregular feed provides the fields `time` and `known_at`, as days since January 1, 1970. The
+  [clock](#built-in-pipes) has the same unit in `days`.
+
+To combine reports with prices, compute the statistics of the reports first. A layer that uses both, such as a
+ratio of earnings to price, has only a latest value.
 
 ### Gaps
 
@@ -109,7 +140,7 @@ from = "clock"
 |---|---|---|
 | `"portfolio"` | `"symbol"` | `weight`: current weight, zero for symbols that are not held |
 | `"portfolio"` | `"market"` | `equity`, `cash`: account values in dollars |
-| `"clock"` | `"market"` | `sessions`: number of the current session, counted from a fixed date<br>`minutes`: minutes since that session opened<br>`weekday`: 0 for Monday to 6 for Sunday<br>`day`, `month`, `year`: date at the exchange |
+| `"clock"` | `"market"` | `sessions`: number of the current session, counted from a fixed date<br>`minutes`: minutes since that session opened<br>`weekday`: 0 for Monday to 6 for Sunday<br>`day`, `month`, `year`: date at the exchange<br>`days`: days since January 1, 1970 in UTC, with a fraction for the time of day |
 
 The current session is the one in progress, or the most recent one if the market is closed. `sessions` uses
 the same count as `decide = "every 5 sessions at close+5m"`.

@@ -22,6 +22,11 @@ SLACK = 5  # extra sessions, so that a symbol with gaps still has enough bars
 # Pipes that take no feed: the harness itself knows what is held, and what time it is.
 PORTFOLIO, CLOCK = "portfolio", "clock"
 LOOKBACK = pd.Timedelta("730D")  # how old an irregular value may be if its pipe has no max_age
+REPORT = pd.Timedelta("120D")  # room for each earlier one, if its pipe does not say how much
+TIMES = ("time", "known_at")  # fields that every irregular feed has, as days since 1970
+DAY = pd.Timedelta("1D").value
+# The harness's own columns, next to those of a pipe's fields, which cannot have such names.
+TIME, SYMBOL, KNOWN, COLUMN = "(time)", "(symbol)", "(known at)", "(column)"
 
 
 class FeedError(ValueError):
@@ -139,6 +144,7 @@ def _clock(now: pd.Timestamp, cal: Calendar) -> dict[str, list[float]]:
         "day": [local.day],
         "month": [local.month],
         "year": [local.year],
+        "days": [now.value / DAY],
     }
 
 
@@ -156,7 +162,8 @@ def misfits(pipe: dict, connection: Connection) -> list[str]:
     found = []
     if extra := sorted(set(names) - set(pipe["fields"])):
         found.append(f"it has no fields {extra} to rename")
-    if missing := sorted({names.get(f, f) for f in pipe["fields"]} - set(feed.fields)):
+    there = {*feed.fields, *(TIMES if feed.freq == IRREGULAR else ())}
+    if missing := sorted({names.get(f, f) for f in pipe["fields"]} - there):
         found.append(f"its feed has no {missing}, only {sorted(feed.fields)}")
     if (per := getattr(feed, "per", "symbol")) != pipe["per"]:
         found.append(f"it is per {pipe['per']}, but its feed is per {per}")
@@ -173,12 +180,13 @@ class _Pipe:
     def __init__(self, name, pipe, plan, connection, universe, cal):
         self.name, self.plan, self.cal = name, plan, cal
         self.fields, self.every, self.max_age = pipe["fields"], pipe["every"], pipe.get("max_age")
+        self.history = pipe.get("history")
         self.connection, self.symbols = connection, list(universe)
         self.market = pipe["per"] == "market"
         self.columns = pd.Index([""] if self.market else self.symbols)
 
     def fetch(self, start: pd.Timestamp, end: pd.Timestamp) -> pd.DataFrame:
-        """The feed's rows, checked: time, known_at, symbol and the pipe's own field names."""
+        """The feed's rows, checked: TIME, KNOWN, SYMBOL and the pipe's own field names."""
         rows = self.connection.feed.fetch(self.symbols, start, end)
         if not isinstance(rows, pd.DataFrame):
             what = type(rows).__name__
@@ -187,11 +195,11 @@ class _Pipe:
         needed = {"time", *theirs} | (set() if self.market else {"symbol"})
         if missing := sorted(needed - set(rows.columns)):
             raise FeedError(f"the feed of pipe {self.name!r} returned no {missing}")
-        out = pd.DataFrame({"time": pd.to_datetime(rows["time"])})
-        out["symbol"] = "" if self.market else rows["symbol"]
+        out = pd.DataFrame({TIME: pd.to_datetime(rows["time"])})
+        out[SYMBOL] = "" if self.market else rows["symbol"]
         if known := "known_at" in rows:
-            out["known_at"] = pd.to_datetime(rows["known_at"])
-            if out["known_at"].dt.tz is None or out["known_at"].isna().any():
+            out[KNOWN] = pd.to_datetime(rows["known_at"])
+            if out[KNOWN].dt.tz is None or out[KNOWN].isna().any():
                 raise FeedError(
                     f"the feed of pipe {self.name!r}: known_at needs a time with a timezone"
                 )
@@ -201,10 +209,13 @@ class _Pipe:
                 "became known (known_at)"
             )
         for ours, their in zip(self.fields, theirs, strict=True):
-            out[ours] = rows[their].astype(float)
-        out = out[out["symbol"].isin(self.columns)].reset_index(drop=True)
+            if self.every == IRREGULAR and their in TIMES:
+                out[ours] = _ns(_utc(pd.DatetimeIndex(rows[their]))) / DAY
+            else:
+                out[ours] = rows[their].astype(float)
+        out = out[out[SYMBOL].isin(self.columns)].reset_index(drop=True)
         if known:
-            out["known_at"] = out["known_at"].dt.tz_convert("UTC").dt.as_unit("ns")
+            out[KNOWN] = out[KNOWN].dt.tz_convert("UTC").dt.as_unit("ns")
         return out
 
 
@@ -285,23 +296,23 @@ class _Regular(_Pipe):
     def _fill(self, end: pd.Timestamp, first: int = 0) -> None:
         """Fetch the bars from row ``first`` on, and replace what was there."""
         rows = self.fetch(pd.Timestamp(self.starts[first], tz="UTC"), end)
-        _, ended, keep = bar_times(pd.DatetimeIndex(rows["time"]), self.every, self.cal)
+        _, ended, keep = bar_times(pd.DatetimeIndex(rows[TIME]), self.every, self.cal)
         rows, ended = rows[keep], _ns(ended)
         inside = (ended >= self.ends[first]) & (ended <= self.ends[-1])
         rows, ended = rows[inside], ended[inside]
         at = self.ends.searchsorted(ended)
         if len(at) and (self.ends[at] != ended).any():
-            odd = rows["time"][self.ends[at] != ended].iloc[0]
+            odd = rows[TIME][self.ends[at] != ended].iloc[0]
             raise FeedError(
                 f"the feed of pipe {self.name!r} has a row at {odd}, "
                 f"where no {self.every} bar of the session starts"
             )
-        column = self.columns.get_indexer(rows["symbol"])
+        column = self.columns.get_indexer(rows[SYMBOL])
         cells = at * len(self.columns) + column
         if len(np.unique(cells)) < len(cells):
             raise FeedError(f"the feed of pipe {self.name!r} has two rows for the same bar")
         # Nobody can know a bar before it has ended.
-        known = _ns(pd.DatetimeIndex(rows["known_at"])) if "known_at" in rows else ended
+        known = _ns(pd.DatetimeIndex(rows[KNOWN])) if KNOWN in rows else ended
         self.known[first:] = 0
         self.known.flat[cells] = np.maximum(known, ended)
         for name, table in self.values.items():
@@ -337,28 +348,45 @@ class _Regular(_Pipe):
 
 
 class _Irregular(_Pipe):
-    """Values that arrive when they arrive. A decision gets the newest one that was known."""
+    """Values that arrive when they arrive. A decision gets the newest ones that were known."""
 
     def load(self, start, end):
+        bars = self.plan["bars"]
         self.age = pd.Timedelta(self.max_age) if self.max_age else LOOKBACK
-        rows = self.fetch(start - self.age, end).dropna(subset=self.fields)
-        time = pd.DatetimeIndex(rows["time"])
-        time = time.tz_localize("UTC") if time.tz is None else time.tz_convert("UTC")
-        # The newest is the one that describes the latest moment; of corrections, the last.
-        rows = rows.assign(time=time.as_unit("ns")).sort_values(["time", "known_at"], kind="stable")
-        self.time, self.known = (_ns(pd.DatetimeIndex(rows[c])) for c in ("time", "known_at"))
-        self.column = self.columns.get_indexer(rows["symbol"])
-        self.table = rows[self.fields].to_numpy()
+        history = pd.Timedelta(self.history) if self.history else max(LOOKBACK, bars * REPORT)
+        back = self.age if bars == 1 else max(self.age, history)
+        rows = self.fetch(start - back, end).dropna(subset=self.fields)
+        rows[TIME] = _utc(pd.DatetimeIndex(rows[TIME]))
+        rows[COLUMN] = self.columns.get_indexer(rows[SYMBOL])
+        # By symbol, what describes the latest moment is last, and of corrections the last one.
+        rows = rows.sort_values([COLUMN, TIME, KNOWN], kind="stable")
+        self.time, self.known = (_ns(pd.DatetimeIndex(rows[c])) for c in (TIME, KNOWN))
+        self.column, self.table = rows[COLUMN].to_numpy(), rows[self.fields].to_numpy()
 
     def refresh(self, now):
         self.load(now, now)
 
     def view(self, now):
-        usable = (self.known <= now.value) & (self.time >= (now - self.age).value)
-        newest = np.full((1, len(self.columns), len(self.fields)), np.nan)
-        for column, values in zip(self.column[usable], self.table[usable], strict=True):
-            newest[0, column] = values  # sorted, so the last one stays
-        return {name: newest[:, :, i].copy() for i, name in enumerate(self.fields)}
+        """One row for each value back, the newest last. A symbol whose newest value is older than
+        ``max_age`` has none."""
+        bars = self.plan["bars"]
+        out = np.full((bars, len(self.columns), len(self.fields)), np.nan)
+        at = np.flatnonzero(self.known <= now.value)
+        column, time = self.column[at], self.time[at]
+        # A correction takes the place of what it corrects.
+        last = np.append((column[1:] != column[:-1]) | (time[1:] != time[:-1]), True)[: len(at)]
+        at, column, time = at[last], column[last], time[last]
+        ends = column.searchsorted(column, side="right")
+        back = ends - np.arange(len(at))  # 1 for the newest of its symbol
+        fresh = time[ends - 1] >= (now - self.age).value
+        keep = fresh & (back <= bars)
+        out[bars - back[keep], column[keep]] = self.table[at[keep]]
+        return {name: out[:, :, i].copy() for i, name in enumerate(self.fields)}
+
+
+def _utc(times: pd.DatetimeIndex) -> pd.DatetimeIndex:
+    times = times.tz_localize("UTC") if times.tz is None else times.tz_convert("UTC")
+    return times.as_unit("ns")
 
 
 def _ns(times: pd.DatetimeIndex) -> np.ndarray:

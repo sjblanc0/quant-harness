@@ -125,11 +125,11 @@ fn inputs_of_the_wrong_kind_are_refused() {
     assert!(circle.contains("in a circle") && circle.contains("r5, ") && circle.contains("wild"));
     let market = RECIPE.replacen("per = \"symbol\"", "per = \"market\"", 1);
     assert!(compile_with(&market, TREES).unwrap_err().contains("rank needs one value per symbol"));
-    let irregular =
-        wrong("every = \"1m\"\n\n[pipes.quotes]", "every = \"irregular\"\n\n[pipes.quotes]");
-    assert!(
-        irregular.contains("return looks back over bars, but its input only has a newest value")
-    );
+    // Irregular data has bars to look back over, but no sessions.
+    let irregular = RECIPE.replacen("every = \"1m\"", "every = \"irregular\"", 1);
+    assert_eq!(compile_with(&irregular, TREES).unwrap().plan().pipes["bars"].bars, 31);
+    let session = irregular.replacen("bars = 5", "bars = 5, within = \"session\"", 1);
+    assert!(compile_with(&session, TREES).unwrap_err().contains("is about sessions"));
     let twice = wrong("of = \"r5\" }", "of = \"book\" }");
     assert!(twice.contains("circle"));
 }
