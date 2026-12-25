@@ -1064,6 +1064,7 @@ name = "strata-compile"
 version = "0.1.0"
 dependencies = [
  "clap",
+ "libm",
  "miniz_oxide",
  "prost",
  "serde",

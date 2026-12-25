@@ -31,6 +31,7 @@ pub struct Kind {
 pub enum Takes {
     One,
     Two,
+    TwoOrThree,
     Four,
     OneOrTwo,
     Any,
@@ -73,6 +74,8 @@ pub enum Allows {
     Word(&'static str),
     /// Any number.
     Number,
+    /// 0 or more.
+    Size,
     /// Above 0, up to 1.
     Fraction,
     /// Arithmetic on the inputs, by their names.
@@ -86,6 +89,8 @@ pub enum Allows {
 pub struct Settings(BTreeMap<&'static str, f64>, Option<Formula>);
 
 const MOST: u64 = 100_000;
+/// Not for recipes: how many bars back a window ends.
+const EARLIER: &str = "(earlier)";
 
 const BARS: Setting = Setting { key: "bars", allows: Allows::Whole(1), required: true };
 const WINDOW: Setting = Setting { key: "window", allows: Allows::Whole(2), required: true };
@@ -105,6 +110,10 @@ const WIDTH: Setting = Setting { key: "width", allows: Allows::Width, required: 
 const FORMULA: Setting = Setting { key: "value", allows: Allows::Formula, required: true };
 const WARM_UP: Setting = Setting { key: "history", allows: Allows::Whole(2), required: true };
 const DECAY: Setting = Setting { key: "decay", allows: Allows::Fraction, required: true };
+const RIDGE: Setting = Setting { key: "ridge", allows: Allows::Size, required: false };
+const LIMIT: Setting = Setting { key: "limit", allows: Allows::Size, required: false };
+const STATE: Setting = Setting { key: "state", allows: Allows::Whole(0), required: true };
+const PAST: Setting = Setting { key: "history", allows: Allows::Whole(1), required: true };
 const SHARE: Setting = Setting { key: "share", allows: Allows::Fraction, required: true };
 const CAP: Setting = Setting { key: "cap", allows: Allows::Fraction, required: true };
 const LEAST: Setting = Setting { key: "least", allows: Allows::Fraction, required: true };
@@ -165,6 +174,39 @@ pub const KINDS: &[Kind] = &[
     Kind { name: "rolling_max", about: "highest of the last `window` bars", ..ROLLING },
     Kind { name: "rolling_min", about: "lowest of the last `window` bars", ..ROLLING },
     Kind {
+        name: "rolling_quantile",
+        about: "the value that `share` of the last `window` bars are below",
+        settings: &[WINDOW, MIN_BARS, WITHIN, SHARE],
+        ..VALUE
+    },
+    Kind {
+        name: "rolling_rank",
+        about: "place of the newest value among the last `window` bars, as a share: 1 is the highest",
+        ..ROLLING
+    },
+    Kind { name: "rolling_count", about: "how many of the last `window` bars have a value", ..ROLLING },
+    Kind {
+        name: "rolling_corr",
+        about: "correlation of the two over the last `window` bars",
+        takes: Takes::Two,
+        ..ROLLING
+    },
+    Kind {
+        name: "distance",
+        about: "how unusual the newest values are, together, next to the `window` bars before them",
+        takes: Takes::Any,
+        settings: &[WINDOW, MIN_BARS, RIDGE],
+        ..VALUE
+    },
+    Kind {
+        name: "exposures",
+        about: "how much of each symbol best explains the first, a market series, over the last `window` bars",
+        takes: Takes::TwoOrThree,
+        settings: &[WINDOW, MIN_BARS, RIDGE],
+        newest_only: true,
+        ..ACROSS
+    },
+    Kind {
         name: "rolling_beta",
         about: "slope of the first on the second over the last `window` bars",
         takes: Takes::Two,
@@ -179,6 +221,12 @@ pub const KINDS: &[Kind] = &[
     Kind {
         name: "ewm_std",
         about: "standard deviation of the last `window` bars, each older one weighing `decay` times as much",
+        settings: &[WINDOW, DECAY],
+        ..VALUE
+    },
+    Kind {
+        name: "ewm_mean",
+        about: "mean of the last `window` bars, each older one weighing `decay` times as much",
         settings: &[WINDOW, DECAY],
         ..VALUE
     },
@@ -221,6 +269,30 @@ pub const KINDS: &[Kind] = &[
         ..ACROSS
     },
     Kind { name: "place", about: "1 for the highest value, 2 for the next, and so on", ..ACROSS },
+    Kind {
+        name: "zscore",
+        about: "standard deviations from the mean of the symbols, at most `limit`",
+        settings: &[LIMIT],
+        ..ACROSS
+    },
+    Kind {
+        name: "normal_rank",
+        about: "place among the symbols, spread like a normal distribution",
+        ..ACROSS
+    },
+    Kind {
+        name: "residual",
+        about: "what the others leave unexplained of the first, across the symbols",
+        takes: Takes::Any,
+        settings: &[MIN_SYMBOLS],
+        ..ACROSS
+    },
+    Kind {
+        name: "market_corr",
+        about: "correlation of the two over the symbols",
+        takes: Takes::Two,
+        ..MARKET
+    },
     Kind { name: "market_mean", about: "mean over the symbols", ..MARKET },
     Kind { name: "market_sum", about: "sum over the symbols", ..MARKET },
     Kind { name: "market_std", about: "standard deviation over the symbols", ..MARKET },
@@ -254,6 +326,15 @@ pub const KINDS: &[Kind] = &[
         about: "output of a trained neural network, averaged if there are several",
         takes: Takes::Any,
         settings: &[HISTORY, SYMBOLS],
+        newest_only: true,
+        trained: true,
+        ..VALUE
+    },
+    Kind {
+        name: "states",
+        about: "chance that the market is in one `state` of a trained hidden Markov model",
+        takes: Takes::Any,
+        settings: &[STATE, PAST],
         newest_only: true,
         trained: true,
         ..VALUE
@@ -317,7 +398,9 @@ impl Kind {
 
     /// Whether it can work on groups of symbols side by side.
     pub fn takes_by(&self) -> bool {
-        self.across_symbols && self.gives != Gives::Weights && self.name != "keep_top"
+        self.across_symbols
+            && self.gives != Gives::Weights
+            && !matches!(self.name, "keep_top" | "exposures")
     }
 
     pub fn find(name: &str) -> Result<&'static Kind, String> {
@@ -355,6 +438,9 @@ impl Kind {
         if self.name == "wilder_mean" && read["history"] < read["window"] {
             return Err("history is less than window".into());
         }
+        if self.name == "distance" {
+            read.insert(EARLIER, 1.0);
+        }
         Ok(Settings(read, formula))
     }
 }
@@ -378,6 +464,10 @@ impl Setting {
                 Some(bits @ (32 | 64)) => return Ok(bits as f64),
                 _ => "32 or 64".into(),
             },
+            Allows::Size => match value.as_f64() {
+                Some(f) if f.is_finite() && f >= 0.0 => return Ok(f),
+                _ => "a number, 0 or more".into(),
+            },
             Allows::Formula => unreachable!("read by the kind"),
             Allows::Word(word) if value == word => return Ok(1.0),
             Allows::Word(word) => format!("\"{word}\", or leave it out"),
@@ -397,6 +487,10 @@ impl Settings {
 
     pub fn whole(&self, key: &str) -> Option<usize> {
         self.0.get(key).map(|n| *n as usize)
+    }
+
+    pub fn maybe(&self, key: &str) -> Option<f64> {
+        self.0.get(key).copied()
     }
 
     pub fn number(&self, key: &str) -> f64 {
@@ -423,6 +517,7 @@ impl Settings {
     /// How many bars before a value's own bar go into it.
     pub fn lookback(&self) -> usize {
         let with_own = self.whole("window").max(self.whole("history"));
-        self.whole("bars").or(with_own.map(|n| n - 1)).unwrap_or(0)
+        let earlier = self.whole(EARLIER).unwrap_or(0);
+        self.whole("bars").or(with_own.map(|n| n - 1 + earlier)).unwrap_or(0)
     }
 }

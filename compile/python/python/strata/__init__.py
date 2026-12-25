@@ -14,7 +14,7 @@ from typing import Any
 from ._strata import Model, cli, from_bytes, load
 from ._strata import build as _build
 
-__all__ = ["Model", "build", "cli", "from_bytes", "linear", "load"]
+__all__ = ["Model", "build", "cli", "from_bytes", "linear", "load", "states"]
 
 
 def build(
@@ -29,7 +29,7 @@ def build(
 
     ``recipe`` is a dictionary, or TOML text. ``universe`` lists the symbols, and ``through`` is
     the last day of training data. ``data`` holds what the layers were trained to, by name: a
-    LightGBM model, a PyTorch module, the result of ``linear``, or the text or ONNX bytes that
+    LightGBM model, a PyTorch module, the result of ``linear`` or ``states``, or the text or ONNX bytes that
     such a model was saved as.
 
     ``width`` rounds results to 32 bits: ``32`` for every layer that has no width of its own in
@@ -68,6 +68,35 @@ def linear(
     return json.dumps({**model, "sigmoid": bool(sigmoid)})
 
 
+def states(
+    features: Sequence[str],
+    means: Sequence[Sequence[float]],
+    covariances: Sequence[Sequence[Sequence[float]]],
+    transitions: Sequence[Sequence[float]],
+    *,
+    start: Sequence[float] | None = None,
+    mean: Sequence[float] | None = None,
+    scale: Sequence[float] | None = None,
+) -> str:
+    """A hidden Markov model with normal distributions for ``data``.
+
+    ``means`` is states x features, ``covariances`` is states x features x features, and
+    ``transitions[i][j]`` is the chance to go from state i to j in one bar. ``start`` holds the
+    chances before the first bar, all equal by default. Values are first scaled with ``mean`` and
+    ``scale``, if given.
+    """
+    model: dict[str, Any] = {
+        "features": list(features),
+        "means": [_numbers(row) for row in means],
+        "covariances": [[_numbers(row) for row in state] for state in covariances],
+        "transitions": [_numbers(row) for row in transitions],
+    }
+    for name, values in (("start", start), ("mean", mean), ("scale", scale)):
+        if values is not None:
+            model[name] = _numbers(values)
+    return json.dumps(model)
+
+
 def _numbers(values: Sequence[float]) -> list[float]:
     return [float(v) for v in values]
 
@@ -90,6 +119,6 @@ def _to_bytes(name: str, given: Any) -> bytes:
     if isinstance(given, (bytes, bytearray, memoryview)):
         return bytes(given)
     raise TypeError(
-        f"data {name!r}: use a LightGBM model, a PyTorch module, strata.linear(...), or what one "
+        f"data {name!r}: use a LightGBM model, a PyTorch module, strata.linear(...), strata.states(...), or what one "
         f"was saved as, not {type(given).__name__}"
     )

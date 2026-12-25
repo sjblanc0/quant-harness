@@ -13,6 +13,7 @@ use crate::layers::Takes;
 use crate::memory::{Memory, Recalled, MEMORY};
 use crate::network::Runner;
 use crate::recipe::{Gaps, IfMissing, Per, Source};
+use crate::{matrix, normal};
 use crate::{Model, Result};
 
 /// One pipe's data. Rows are bars, oldest first; the last one is the newest that is finished.
@@ -236,13 +237,16 @@ impl Step {
             }
             values
         };
-        // Offset and slope of the line through the bars where both inputs have a value.
-        let line = |column: usize, bar: usize| -> Option<(f64, f64)> {
-            let pairs: Vec<(f64, f64)> = (bar..bar + size())
+        // The bars where both inputs have a value, and the offset and slope of the line through the bars where both inputs have a value.
+        let pairs = |column: usize, bar: usize| -> Vec<(f64, f64)> {
+            (bar..bar + size())
                 .take_while(|b| reaches(column, bar, *b))
                 .map(|b| (first(column, b), second(column, b)))
                 .filter(|(y, x)| !y.is_nan() && !x.is_nan())
-                .collect();
+                .collect()
+        };
+        let line = |column: usize, bar: usize| -> Option<(f64, f64)> {
+            let pairs = pairs(column, bar);
             if pairs.len() < least() {
                 return None;
             }
@@ -295,16 +299,16 @@ impl Step {
             groups.into_iter().map(|(_, group)| group).collect()
         };
         // Layers that compare symbols do so bar by bar.
-        let across = |f: &dyn Fn(&BySymbol) -> Vec<f64>| -> Values {
+        let across = |f: &dyn Fn(usize, &BySymbol) -> Vec<f64>| -> Values {
             let mut out = vec![Vec::with_capacity(rows); columns];
             for bar in 0..rows {
                 if columns == 1 {
-                    out[0].push(f(&members(bar))[0]);
+                    out[0].push(f(bar, &members(bar))[0]);
                     continue;
                 }
                 out.iter_mut().for_each(|column| column.push(f64::NAN));
                 for group in groups(bar) {
-                    let found = f(&group);
+                    let found = f(bar, &group);
                     // One number for the whole group, or one for each symbol.
                     let of = |s: usize| if found.len() == 1 { found[0] } else { found[s] };
                     group.iter().for_each(|(s, _)| out[*s][bar] = of(*s));
@@ -314,7 +318,7 @@ impl Step {
         };
         // One number for the market from the values there are.
         let market = |f: &dyn Fn(&mut Vec<f64>) -> f64| -> Values {
-            across(&|values| {
+            across(&|_, values| {
                 let mut known: Vec<f64> =
                     values.iter().map(|(_, v)| *v).filter(|v| !v.is_nan()).collect();
                 vec![if known.is_empty() { f64::NAN } else { f(&mut known) }]
@@ -361,11 +365,110 @@ impl Step {
             }),
             "rolling_max" => each(&|c, bar| window(c, bar).into_iter().fold(f64::NAN, f64::max)),
             "rolling_min" => each(&|c, bar| window(c, bar).into_iter().fold(f64::NAN, f64::min)),
+            "rolling_quantile" => {
+                let share = self.settings.number("share");
+                each(&|c, bar| match window(c, bar) {
+                    values if values.is_empty() => f64::NAN,
+                    mut values => quantile(&mut values, share),
+                })
+            }
+            "rolling_rank" => each(&|c, bar| {
+                let (values, newest) = (window(c, bar), first(c, bar));
+                let below = values.iter().filter(|v| **v < newest).count() as f64;
+                let equal = values.iter().filter(|v| **v == newest).count() as f64;
+                match equal > 0.0 {
+                    true => (below + (equal + 1.0) / 2.0) / values.len() as f64,
+                    false => f64::NAN, // it has no newest value, or too few others
+                }
+            }),
+            "rolling_count" => each(&|c, bar| {
+                let bars = (bar..bar + size()).take_while(|b| reaches(c, bar, *b)).count();
+                let known = (bar..bar + bars).filter(|b| !first(c, *b).is_nan()).count();
+                if bars < least() {
+                    f64::NAN
+                } else {
+                    known as f64
+                }
+            }),
+            "rolling_corr" => each(&|c, bar| match pairs(c, bar) {
+                pairs if pairs.len() < least() => f64::NAN,
+                pairs => correlation(&pairs),
+            }),
+            "distance" => each(&|c, bar| {
+                let row = |b: usize| -> Option<Vec<f64>> {
+                    let row: Vec<f64> = (0..self.inputs.len()).map(|i| value(i, c, b)).collect();
+                    row.iter().all(|v| v.is_finite()).then_some(row)
+                };
+                let before = bar + 1..bar + 1 + size();
+                let rows: Vec<_> =
+                    before.take_while(|b| reaches(c, bar, *b)).filter_map(row).collect();
+                let Some(newest) = row(bar).filter(|_| rows.len() >= least().max(2)) else {
+                    return f64::NAN;
+                };
+                let (mut spread, means) = matrix::covariance(&rows);
+                let n = newest.len();
+                let ridge = self.settings.maybe("ridge").unwrap_or(0.0);
+                (0..n).for_each(|i| spread[i * n + i] += ridge);
+                let away: Vec<f64> = newest.iter().zip(&means).map(|(v, m)| v - m).collect();
+                matrix::cholesky(&spread, n)
+                    .map_or(f64::NAN, |l| matrix::forward(&l, &away).iter().map(|v| v * v).sum())
+            }),
+            "exposures" => {
+                let own: Vec<usize> = taking_part().into_iter().map(|(s, _)| s).collect();
+                let n = own.len();
+                let mut out = vec![vec![f64::NAN]; columns];
+                let start = |s: usize| match self.inputs.len() {
+                    3 => value(2, s, 0),
+                    _ => 0.0,
+                };
+                let starts: Vec<f64> = own.iter().map(|s| start(*s)).collect();
+                let ridge = self.settings.maybe("ridge").unwrap_or(0.0);
+                let (mut square, mut known) = (vec![0.0; n * n], vec![0.0; n]);
+                let mut bars = 0;
+                for bar in 0..size() {
+                    let x: Vec<f64> = own.iter().map(|s| second(*s, bar)).collect();
+                    let y = first(0, bar);
+                    if !y.is_finite() || x.iter().any(|v| !v.is_finite()) {
+                        continue;
+                    }
+                    bars += 1;
+                    for i in 0..n {
+                        known[i] += x[i] * y;
+                        (0..n).for_each(|j| square[i * n + j] += x[i] * x[j]);
+                    }
+                }
+                for i in 0..n {
+                    square[i * n + i] += ridge;
+                    known[i] += ridge * starts[i];
+                }
+                let found = match bars < least() {
+                    // Too little is known yet: what it was told to begin with, if anything.
+                    true => (self.inputs.len() == 3).then_some(starts),
+                    false => matrix::cholesky(&square, n).map(|l| matrix::solve(&l, &known)),
+                };
+                let found = found.unwrap_or_else(|| vec![f64::NAN; n]);
+                own.iter().zip(found).for_each(|(s, v)| out[*s][0] = v);
+                out
+            }
             "rolling_beta" => each(&|c, bar| line(c, bar).map_or(f64::NAN, |(_, slope)| slope)),
             "rolling_residual" => each(&|c, bar| match line(c, bar) {
                 Some((offset, slope)) => first(c, bar) - offset - slope * second(c, bar),
                 None => f64::NAN,
             }),
+            "ewm_mean" => {
+                let decay = self.settings.number("decay");
+                each(&|c, bar| {
+                    let (mut weight, mut total, mut sum) = (1.0, 0.0, 0.0);
+                    for v in (bar..bar + size()).map(|b| first(c, b)) {
+                        if !v.is_nan() {
+                            total += weight;
+                            sum += weight * v;
+                        }
+                        weight *= decay;
+                    }
+                    sum / total
+                })
+            }
             "ewm_std" => {
                 let decay = self.settings.number("decay");
                 each(&|c, bar| {
@@ -432,26 +535,89 @@ impl Step {
                     false => f64::NAN,
                 }
             }),
-            "rank" => across(&|values| rank(values, columns)),
-            "rank_share" => across(&|values| rank_share(values, columns)),
-            "place" => across(&|values| {
+            "rank" => across(&|_, values| rank(values, columns)),
+            "rank_share" => across(&|_, values| rank_share(values, columns)),
+            "place" => across(&|_, values| {
                 let mut out = vec![f64::NAN; columns];
                 for (place, symbol) in best_first(values).into_iter().enumerate() {
                     out[symbol] = place as f64 + 1.0;
                 }
                 out
             }),
+            "zscore" => {
+                let limit = self.settings.maybe("limit").unwrap_or(f64::INFINITY);
+                across(&|_, values| {
+                    let known: Vec<f64> =
+                        values.iter().map(|(_, v)| *v).filter(|v| !v.is_nan()).collect();
+                    let (middle, spread) = (mean(&known), deviation(&known));
+                    let score = |v: f64| match spread {
+                        0.0 => 0.0 * v, // all are the same
+                        _ => ((v - middle) / spread).clamp(-limit, limit),
+                    };
+                    let mut out = vec![f64::NAN; columns];
+                    values.iter().for_each(|(s, v)| out[*s] = score(*v));
+                    out
+                })
+            }
+            "normal_rank" => across(&|_, values| {
+                let mut out = vec![f64::NAN; columns];
+                places(values, |symbol, place, known| {
+                    // Blom's: no value is at the very end of the distribution.
+                    out[symbol] = normal::inverse((place + 0.625) / (known as f64 + 0.25));
+                });
+                out
+            }),
+            "residual" => across(&|bar, values| {
+                let rows: Vec<(usize, f64, Vec<f64>)> = values
+                    .iter()
+                    .map(|(s, y)| {
+                        (*s, *y, (1..self.inputs.len()).map(|i| value(i, *s, bar)).collect())
+                    })
+                    .filter(|(_, y, x): &(_, f64, Vec<f64>)| {
+                        y.is_finite() && x.iter().all(|v| v.is_finite())
+                    })
+                    .collect();
+                let least = self.settings.whole("min_symbols").unwrap_or(2);
+                let mut out = vec![f64::NAN; columns];
+                if rows.len() >= least {
+                    let left = unexplained(&rows);
+                    rows.iter().zip(left).for_each(|((s, ..), v)| out[*s] = v);
+                }
+                out
+            }),
+            "market_corr" => across(&|bar, values| {
+                let pairs: Vec<(f64, f64)> = values
+                    .iter()
+                    .map(|(s, v)| (*v, second(*s, bar)))
+                    .filter(|(a, b)| !a.is_nan() && !b.is_nan())
+                    .collect();
+                vec![correlation(&pairs)]
+            }),
+            "states" => {
+                let trained: Vec<_> = self.data.iter().map(|name| &model.data()[name]).collect();
+                let state = self.settings.whole("state").expect("required");
+                let history = self.settings.whole("history").expect("required");
+                each(&|c, bar| {
+                    let row = |b| (0..self.inputs.len()).map(|i| value(i, c, b)).collect();
+                    let known = |row: &Vec<f64>| row.iter().all(|v| v.is_finite());
+                    let rows = (bar..bar + history).rev().map(row);
+                    // It begins with the first bar that has all values.
+                    let rows: Vec<Vec<f64>> = rows.skip_while(|row| !known(row)).collect();
+                    let of = |data: &&Data| match data {
+                        Data::States(states) => states.chances(&rows)[state],
+                        _ => f64::NAN,
+                    };
+                    trained.iter().map(of).sum::<f64>() / trained.len() as f64
+                })
+            }
             "market_mean" => market(&|known| mean(known)),
             "market_sum" => market(&|known| known.iter().sum()),
             "market_max" => market(&|known| known.iter().copied().fold(f64::NAN, f64::max)),
             "market_min" => market(&|known| known.iter().copied().fold(f64::NAN, f64::min)),
             "market_count" => {
-                across(&|values| vec![values.iter().filter(|(_, v)| !v.is_nan()).count() as f64])
+                across(&|_, values| vec![values.iter().filter(|(_, v)| !v.is_nan()).count() as f64])
             }
-            "market_std" => market(&|known| {
-                let middle = mean(known);
-                mean(&known.iter().map(|v| (v - middle).powi(2)).collect::<Vec<_>>()).sqrt()
-            }),
+            "market_std" => market(&|known| deviation(known)),
             "market_quantile" => {
                 let share = self.settings.number("share");
                 market(&|known| quantile(known, share))
@@ -631,6 +797,59 @@ impl Step {
 
 fn mean(values: &[f64]) -> f64 {
     values.iter().sum::<f64>() / values.len() as f64
+}
+
+/// Of all there is, not of a sample.
+fn deviation(values: &[f64]) -> f64 {
+    let middle = mean(values);
+    (values.iter().map(|v| (v - middle).powi(2)).sum::<f64>() / values.len() as f64).sqrt()
+}
+
+/// NaN if one of the two never changes.
+fn correlation(pairs: &[(f64, f64)]) -> f64 {
+    let n = pairs.len() as f64;
+    let a = pairs.iter().map(|p| p.0).sum::<f64>() / n;
+    let b = pairs.iter().map(|p| p.1).sum::<f64>() / n;
+    let sum = |f: &dyn Fn(f64, f64) -> f64| pairs.iter().map(|p| f(p.0 - a, p.1 - b)).sum::<f64>();
+    let spread = (sum(&|a, _| a * a) * sum(&|_, b| b * b)).sqrt();
+    match sum(&|a, b| a * b) / spread {
+        r if r.is_finite() => r.clamp(-1.0, 1.0),
+        _ => f64::NAN,
+    }
+}
+
+/// What is left of each value after the best line through all of them: an offset, and a slope for
+/// each of the others. One that says nothing new gets no say.
+fn unexplained(rows: &[(usize, f64, Vec<f64>)]) -> Vec<f64> {
+    let centered = |values: Vec<f64>| -> Vec<f64> {
+        let middle = mean(&values);
+        values.iter().map(|v| v - middle).collect()
+    };
+    let dot = |a: &[f64], b: &[f64]| a.iter().zip(b).map(|(a, b)| a * b).sum::<f64>();
+    let mut left = centered(rows.iter().map(|r| r.1).collect());
+    let mut directions: Vec<Vec<f64>> = vec![];
+    for i in 0..rows[0].2.len() {
+        let mut x = centered(rows.iter().map(|r| r.2[i]).collect());
+        let size = dot(&x, &x).sqrt();
+        let largest = rows.iter().map(|r| r.2[i].abs()).fold(0.0, f64::max);
+        // Twice, because once is not exact when the inputs are nearly the same.
+        for _ in 0..2 {
+            for d in &directions {
+                let along = dot(&x, d);
+                x.iter_mut().zip(d).for_each(|(x, d)| *x -= along * d);
+            }
+        }
+        let new = dot(&x, &x).sqrt();
+        let noise = 1e-12 * largest * (rows.len() as f64).sqrt();
+        if new <= 1e-10 * size || new <= noise {
+            continue;
+        }
+        x.iter_mut().for_each(|x| *x /= new);
+        let along = dot(&left, &x);
+        left.iter_mut().zip(&x).for_each(|(left, x)| *left -= along * x);
+        directions.push(x);
+    }
+    left
 }
 
 fn zero_if_missing(value: f64) -> f64 {

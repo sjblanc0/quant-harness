@@ -4,14 +4,16 @@ use serde::Deserialize;
 
 use crate::bytes::Reader;
 use crate::network::Network;
+use crate::states::States;
 use crate::trees::{fits, Forest, Transform};
 
-/// The three things a layer's `data` can be.
+/// The things a layer's `data` can be.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Data {
     Trees(Forest),
     Linear(Linear),
     Network(Network),
+    States(States),
 }
 
 /// offset + sum of weight * (value - mean) / scale, then a transform.
@@ -32,10 +34,16 @@ pub struct Linear {
 }
 
 impl Data {
-    /// Read what a trainer wrote: LightGBM text, a linear model as JSON, or an ONNX network.
+    /// Read what a trainer wrote: LightGBM text, a linear model or states as JSON, or an ONNX
+    /// network.
     pub fn read(bytes: &[u8]) -> Result<Data, String> {
         let text = std::str::from_utf8(bytes).ok();
         match text {
+            Some(text)
+                if text.trim_start().starts_with('{') && text.contains("\"transitions\"") =>
+            {
+                States::read(text).map(Data::States)
+            }
             Some(text) if text.trim_start().starts_with('{') => {
                 let mut linear: Linear =
                     serde_json::from_str(text).map_err(|e| format!("the linear model: {e}"))?;
@@ -54,6 +62,7 @@ impl Data {
             Data::Trees(_) => "trees",
             Data::Linear(_) => "linear",
             Data::Network(_) => "network",
+            Data::States(_) => "states",
         }
     }
 
@@ -63,6 +72,7 @@ impl Data {
             Data::Trees(forest) => fits(&forest.features, of),
             Data::Linear(linear) => fits(&linear.features, of),
             Data::Network(network) => network.fits(of.len()),
+            Data::States(states) => fits(&states.features, of),
         }
     }
 
@@ -71,6 +81,7 @@ impl Data {
             Data::Trees(f) => format!("{} trees on {} features", f.trees.len(), f.features.len()),
             Data::Linear(l) => format!("linear, {} weights", l.weights.len()),
             Data::Network(n) => format!("network, {} trained numbers", n.size()),
+            Data::States(s) => format!("{} states of {} features", s.count(), s.features.len()),
         }
     }
 
@@ -79,6 +90,7 @@ impl Data {
             Data::Trees(forest) => forest.to_bytes(),
             Data::Linear(linear) => linear.to_bytes(),
             Data::Network(network) => network.to_bytes(),
+            Data::States(states) => states.to_bytes(),
         }
     }
 
@@ -87,6 +99,7 @@ impl Data {
             "trees" => Forest::from_bytes(bytes).map(Data::Trees),
             "linear" => Linear::from_bytes(bytes).map(Data::Linear),
             "network" => Network::from_onnx(bytes).map(Data::Network),
+            "states" => States::from_bytes(bytes).map(Data::States),
             other => Err(format!("it has an unknown kind, {other:?}")),
         }
     }

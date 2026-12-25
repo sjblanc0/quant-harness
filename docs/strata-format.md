@@ -84,6 +84,9 @@ bars therefore skips missing days.
 With `gaps = "keep"`, every row counts for every symbol, and values can be missing. This is required for
 rolling computations over cross-sectional layers, such as the volatility of a market average.
 
+Pipes that have the same bar length and `gaps = "keep"` share their bars. A layer can look back over them
+together, for example to compute the beta of each stock to an index from another feed.
+
 ### Built-in pipes
 
 Pipes with `from` are filled by the harness and do not need a feed. They use `every = "irregular"`.
@@ -150,11 +153,17 @@ weights = "book"
 | Type | Result | Settings |
 |---|---|---|
 | `rolling_sum`, `rolling_mean`, `rolling_std`, `rolling_median`, `rolling_max`, `rolling_min` | Statistic over the window | `window`, `min_bars`, `within` |
+| `rolling_quantile` | Quantile of the window | `share`, `window`, `min_bars`, `within` |
+| `rolling_rank` | Percentile rank of the latest value in the window; the highest is 1 | `window`, `min_bars`, `within` |
+| `rolling_count` | Number of values in the window that are not missing | `window`, `min_bars`, `within` |
+| `rolling_corr` | Correlation of the two inputs | `window`, `min_bars`, `within` |
 | `rolling_beta` | Regression slope of the first input on the second | `window`, `min_bars`, `within` |
 | `rolling_residual` | Latest residual of that regression | `window`, `min_bars`, `within` |
-| `ewm_std` | Exponentially weighted standard deviation | `window`, `decay` |
+| `ewm_mean`, `ewm_std` | Exponentially weighted mean or standard deviation | `window`, `decay` |
 | `wilder_mean` | Wilder's moving average, as used in RSI and ATR | `window`, `history` |
 | `drawdown` | Drawdown from the highest level in the window, computed from returns | `window`, `min_bars`, `within` |
+| `distance` | Squared Mahalanobis distance of the latest values from the window before them. Measures how unusual they are together | `window`, `min_bars`, `ridge` |
+| `exposures` | Coefficients of a regression of a market series on the series of several symbols, without an intercept. See [Hedge ratios](#hedge-ratios) | `window`, `min_bars`, `ridge` |
 
 **Session**
 
@@ -171,6 +180,10 @@ weights = "book"
 | `rank` | Rank among symbols, scaled from -1 to 1 | |
 | `rank_share` | Percentile rank among symbols; the highest is 1 | |
 | `place` | Ordinal rank; the highest value is 1 | |
+| `zscore` | Standard deviations from the mean of all symbols | `limit` |
+| `normal_rank` | Rank, transformed to a normal distribution (Blom) | |
+| `residual` | Residual of the first input after a regression on the others, with an intercept | `min_symbols` |
+| `market_corr` | Correlation of the two inputs over all symbols | |
 | `market_mean`, `market_sum`, `market_std`, `market_max`, `market_min`, `market_count` | Statistic over all symbols | |
 | `market_quantile` | Quantile over all symbols | `share` |
 
@@ -181,6 +194,7 @@ weights = "book"
 | `trees` | Prediction of a LightGBM model | `data` |
 | `linear` | Weighted sum, optionally passed through a sigmoid | `data` |
 | `network` | Output of a neural network | `data`, `history`, `symbols` |
+| `states` | Probability of one state of a hidden Markov model, given the last bars | `data`, `state`, `history` |
 
 If `data` lists several models, their predictions are averaged.
 
@@ -204,10 +218,13 @@ Cross-sectional and portfolio layers also accept `among` and `by`. See [Groups](
 | `window` | Number of bars in the window |
 | `min_bars` | Minimum number of bars in the window. Default: `window` |
 | `within` | `"session"` limits the lookback to the current session |
-| `history` | `network`: number of bars passed to the network. `wilder_mean`: number of bars before the decision at which the average starts |
+| `history` | `network`, `states`: number of bars passed to the model. `wilder_mean`: number of bars before the decision at which the average starts |
+| `limit` | `zscore`: largest absolute value of the result |
+| `ridge` | Added to the diagonal of the covariance (`distance`) or of the regression (`exposures`). Default: 0 |
+| `state` | Number of the state, counted from 0 |
 | `decay` | Weight of each bar relative to the next |
 | `symbols` | `"together"` passes all symbols to the network at once |
-| `min_symbols` | `long_short`: holds nothing below this number of symbols. `capped`: below this number, the cap becomes an equal share |
+| `min_symbols` | `long_short`: holds nothing below this number of symbols. `residual`: gives no result below it. `capped`: below this number, the cap becomes an equal share |
 | `min_enter`, `min_stay` | Minimum number of symbols that can enter or stay, regardless of the share |
 | `width` | All layers. See [Numeric width](#numeric-width) |
 
@@ -225,10 +242,28 @@ A formula is evaluated for each symbol and bar. It must use every input listed i
 | Arithmetic | `+`, `-`, `*`, `/`, `^`, and `%` for the remainder, which is never negative |
 | Comparison | `<`, `<=`, `>`, `>=`, `==`, `!=` |
 | Logic | `and`, `or`, `not` |
-| Functions | `abs`, `exp`, `log`, `log1p`, `sqrt`, `floor`, `min`, `max`, `missing(x)`, `if(condition, then, else)`, `first(a, b, ...)` for the first value that is not missing |
+| Functions | `abs`, `exp`, `log`, `log1p`, `sqrt`, `floor`, `ceil`, `round`, `sign`, `sin`, `cos`, `tanh`, `min(a, b, ...)`, `max(a, b, ...)`, `clip(x, low, high)`, `normal_cdf`, `normal_inverse`, `missing(x)`, `if(condition, then, else)`, `first(a, b, ...)` for the first value that is not missing |
+| Functions that ignore missing values | `mean(a, b, ...)`, `sum(a, b, ...)`, `count(a, b, ...)` |
 | Constants | Numbers, `nan` |
 
 Comparisons with a missing value are false. Other operations on a missing value return a missing value.
+
+To average several scores where some may be missing, use `mean`. To require at least two of three, use
+`if(count(a, b, c) >= 2, mean(a, b, c), nan)`.
+
+### Hedge ratios
+
+`exposures` finds how much of each symbol best explains a market series, for example how a stock portfolio moves
+with several ETFs:
+
+```toml
+beta  = { type = "exposures", of = ["memory.ret", "memory.etf_ret", "usual"], among = "group.etfs", window = 63, min_bars = 20, ridge = 0.002 }
+hedge = { type = "formula", of = "beta", value = "-0.5 * clip(beta, 0, 1.2)" }
+```
+
+The first input is one series for the market, and the second has a series for each symbol. The optional third
+input gives the expected value of each coefficient: `ridge` pulls the results towards it, and it is the result
+while fewer than `min_bars` bars are available. Bars with a missing value are left out.
 
 ### Numeric width
 
@@ -374,6 +409,7 @@ that name.
 | `trees` | LightGBM booster, or its text dump | LightGBM text file |
 | `network` | PyTorch module, or ONNX bytes | ONNX file |
 | `linear` | `strata.linear(...)` | JSON file |
+| `states` | `strata.states(...)` | JSON file |
 
 Tree models must be binary, ranking or regression models with numeric features. If the feature names
 match the names in `of`, their order must match as well.
@@ -385,6 +421,21 @@ A linear model in JSON:
 ```
 
 The optional keys are `mean`, `scale` and `sigmoid`.
+
+A hidden Markov model with two states and one feature:
+
+```json
+{
+  "features": ["volatility"],
+  "means": [[0.1], [0.3]],
+  "covariances": [[[0.01]], [[0.04]]],
+  "transitions": [[0.98, 0.02], [0.05, 0.95]]
+}
+```
+
+`covariances` has one matrix per state. `transitions` gives the probability of moving from one state (row) to
+another (column) in one bar. The optional keys are `start`, the probabilities before the first bar, and `mean`
+and `scale`, which are applied to the features first.
 
 ## Validation
 

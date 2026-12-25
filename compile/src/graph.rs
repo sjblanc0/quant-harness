@@ -212,6 +212,7 @@ pub fn check(
         let count = match kind.takes {
             Takes::One | Takes::Field | Takes::Pipe(_) => of.len() == 1,
             Takes::Two => of.len() == 2,
+            Takes::TwoOrThree => of.len() == 2 || of.len() == 3,
             Takes::Four => of.len() == 4,
             Takes::OneOrTwo => of.len() == 1 || of.len() == 2,
             Takes::Any => !of.is_empty(),
@@ -319,6 +320,13 @@ pub fn check(
                 Some(given) => {
                     if let Err(e) = given.fits(of) {
                         note(&place, e);
+                    }
+                    if let Data::States(states) = given {
+                        let state = layer.settings.get("state").and_then(|s| s.as_u64());
+                        if state.is_some_and(|s| s >= states.count() as u64) {
+                            let last = states.count() - 1;
+                            note(&place, format!("state: {file:?} has states 0 to {last}"));
+                        }
                     }
                 }
             }
@@ -452,6 +460,21 @@ fn sort<'a>(sources: &BTreeMap<&'a str, Vec<Source<'a>>>) -> Result<Vec<&'a str>
     Ok(order)
 }
 
+/// Whether a layer that looks back takes only the newest value of this input.
+fn takes_newest(kind: &Kind, input: usize) -> bool {
+    kind.name == "exposures" && input >= 2
+}
+
+/// Whether the bars of the two are the same moments. Those of two pipes are if both keep every bar
+/// of the exchange.
+fn in_step(recipe: &Recipe, a: &Flow, b: &Flow) -> bool {
+    let every = |f: &Flow| {
+        let pipe = recipe.pipes.get(f.pipe.as_ref()?)?;
+        (pipe.gaps == Gaps::Keep).then(|| units::duration(&pipe.every).ok())?
+    };
+    a.pipe == b.pipe || (every(a).is_some() && every(a) == every(b))
+}
+
 /// Follow the kind of value each layer gets and gives.
 fn flow(
     recipe: &Recipe,
@@ -505,8 +528,16 @@ fn flow(
         let blank =
             own.iter().any(|f| f.blank) || (layer.by.is_some() && choice.iter().any(|f| f.blank));
         // A layer steps through the bars of what changes from bar to bar.
-        let main = inputs.iter().find(|f| !f.constant).unwrap_or(&inputs[0]);
-        let same = inputs.iter().all(|f| f.constant || f.pipe == main.pipe);
+        let stepped = || {
+            let newest = |i: usize| takes_newest(kind, i);
+            inputs
+                .iter()
+                .enumerate()
+                .filter(move |(i, f)| !f.constant && !newest(*i))
+                .map(|(_, f)| f)
+        };
+        let main = stepped().next().unwrap_or(&inputs[0]);
+        let same = stepped().all(|f| in_step(recipe, main, f));
         let pipe = main.pipe.clone().filter(|_| same);
         if inputs.iter().any(|f| f.weights) && !kind.takes_weights {
             note(format!("{} cannot take weights", kind.name));
@@ -518,6 +549,19 @@ fn flow(
             let what = if odd.weights { "weights" } else { "one for the market" };
             note(format!("among and by take one value per symbol, not {what}"));
         }
+        if kind.name == "residual" && own.len() < 2 {
+            note(
+                "residual takes what to explain, and at least one input to explain it with".into(),
+            );
+        }
+        if kind.name == "exposures" {
+            if own[0].per != Per::Market || own[1].per != Per::Symbol {
+                note("exposures takes a series for the market, then one for each symbol".into());
+            }
+            if pipe.is_some() && !main.same_bars {
+                note("exposures needs every symbol to have the same bars: gaps = \"keep\"".into());
+            }
+        }
         if settings.together() && !per_symbol {
             note(format!("{} takes symbols together, but no input has any", kind.name));
         }
@@ -526,7 +570,8 @@ fn flow(
                 "but its input only has a newest value (layers that compare symbols have more \
                  if their pipe has gaps = \"keep\")"
             } else {
-                "so all of its inputs have to come from the same pipe"
+                "so all of its inputs have to come from the same pipe, or from pipes with equal \
+                 bars and gaps = \"keep\""
             };
             note(format!("{} looks back over bars, {why}", kind.name));
         }
@@ -588,12 +633,14 @@ fn plan<'a>(
     let mut memory: BTreeMap<String, usize> = BTreeMap::new();
     for name in order.iter().rev() {
         let (kind, settings) = &kinds[name];
-        let need = *layer_bars.entry(name).or_insert(1) + settings.lookback();
+        let own = *layer_bars.entry(name).or_insert(1);
+        let need = own + settings.lookback();
         if need > MOST_BARS {
             let problem = format!("layer {name:?}: it needs more than {MOST_BARS} bars");
             return Err(problem.into());
         }
-        for source in &sources[name] {
+        for (i, source) in sources[name].iter().enumerate() {
+            let need = if takes_newest(kind, i) { own } else { need };
             let bars = match source {
                 Source::Layer(layer) => layer_bars.entry(layer).or_default(),
                 Source::Memory(name) => memory.entry(name.to_string()).or_default(),

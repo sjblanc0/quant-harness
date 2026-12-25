@@ -43,6 +43,18 @@ pub enum Op {
     Missing,
     If,
     First,
+    Mean,
+    Sum,
+    Count,
+    Clip,
+    Sign,
+    Tanh,
+    Ceil,
+    Round,
+    Sin,
+    Cos,
+    NormalCdf,
+    NormalInverse,
 }
 
 /// Any number of inputs.
@@ -56,11 +68,23 @@ const FUNCTIONS: &[(&str, usize, Op)] = &[
     ("log1p", 1, Op::Log1p),
     ("sqrt", 1, Op::Sqrt),
     ("floor", 1, Op::Floor),
-    ("min", 2, Op::Min),
-    ("max", 2, Op::Max),
+    ("min", ANY, Op::Min),
+    ("max", ANY, Op::Max),
     ("missing", 1, Op::Missing),
     ("if", 3, Op::If),
     ("first", ANY, Op::First),
+    ("mean", ANY, Op::Mean),
+    ("sum", ANY, Op::Sum),
+    ("count", ANY, Op::Count),
+    ("clip", 3, Op::Clip),
+    ("sign", 1, Op::Sign),
+    ("tanh", 1, Op::Tanh),
+    ("ceil", 1, Op::Ceil),
+    ("round", 1, Op::Round),
+    ("sin", 1, Op::Sin),
+    ("cos", 1, Op::Cos),
+    ("normal_cdf", 1, Op::NormalCdf),
+    ("normal_inverse", 1, Op::NormalInverse),
 ];
 
 impl Formula {
@@ -96,8 +120,25 @@ impl Formula {
             Formula::Input(i) => return inputs(*i),
             Formula::Call(op, parts) => (op, parts),
         };
-        if *op == Op::First {
-            return parts.iter().map(|p| p.at(inputs)).find(|v| !v.is_nan()).unwrap_or(f64::NAN);
+        if matches!(op, Op::First | Op::Mean | Op::Sum | Op::Count) {
+            // These pass over what is missing.
+            let mut known = parts.iter().map(|p| p.at(inputs)).filter(|v| !v.is_nan());
+            if *op == Op::First {
+                return known.next().unwrap_or(f64::NAN);
+            }
+            let (count, sum) = known.fold((0.0, 0.0), |(n, sum), v| (n + 1.0, sum + v));
+            return match op {
+                Op::Count => count,
+                _ if count == 0.0 => f64::NAN,
+                Op::Mean => sum / count,
+                _ => sum,
+            };
+        }
+        if matches!(op, Op::Min | Op::Max) {
+            let pick = if *op == Op::Min { f64::min } else { f64::max };
+            let either =
+                |a: f64, b: f64| if a.is_nan() || b.is_nan() { f64::NAN } else { pick(a, b) };
+            return parts.iter().map(|p| p.at(inputs)).reduce(either).unwrap_or(f64::NAN);
         }
         let a = parts[0].at(inputs);
         if *op == Op::If {
@@ -123,9 +164,6 @@ impl Formula {
             Op::MoreOrEqual => truth(a >= b),
             Op::Equal => truth(a == b),
             Op::Unequal => truth(a != b && !a.is_nan() && !b.is_nan()),
-            Op::Min | Op::Max if a.is_nan() || b.is_nan() => f64::NAN,
-            Op::Min => a.min(b),
-            Op::Max => a.max(b),
             Op::And | Op::Or | Op::Not if a.is_nan() || b.is_nan() => f64::NAN,
             Op::And => truth(a != 0.0 && b != 0.0),
             Op::Or => truth(a != 0.0 || b != 0.0),
@@ -137,7 +175,23 @@ impl Formula {
             Op::Sqrt => a.sqrt(),
             Op::Floor => a.floor(),
             Op::Missing => truth(a.is_nan()),
-            Op::If | Op::First => unreachable!("handled above"),
+            Op::Clip if a.is_nan() || b.is_nan() => f64::NAN,
+            Op::Clip => match parts[2].at(inputs) {
+                most if most.is_nan() => f64::NAN,
+                most => a.max(b).min(most),
+            },
+            Op::Sign if a == 0.0 || a.is_nan() => a,
+            Op::Sign => a.signum(),
+            Op::Tanh => a.tanh(),
+            Op::Ceil => a.ceil(),
+            Op::Round => a.round_ties_even(),
+            Op::Sin => a.sin(),
+            Op::Cos => a.cos(),
+            Op::NormalCdf => crate::normal::cdf(a),
+            Op::NormalInverse => crate::normal::inverse(a),
+            Op::If | Op::First | Op::Mean | Op::Sum | Op::Count | Op::Min | Op::Max => {
+                unreachable!("handled above")
+            }
         }
     }
 }
@@ -355,11 +409,19 @@ mod tests {
             ("nan != 1", 0.0),
             ("17 % 5 + -1 % 5", 6.0),
             ("first(nan, a, p.x)", 3.0),
+            ("mean(nan, a, p.x) + sum(a, nan) + count(a, nan, 1)", 8.5),
+            ("max(1, a, p.x, 2) - min(p.x, a, 9)", 1.0),
+            ("clip(p.x, 0, 1) + clip(-a, -2, 1)", -1.0),
+            ("sign(-a) + sign(0) + ceil(1.2) + round(2.5)", 3.0),
+            ("normal_cdf(0) + normal_inverse(0.5) + sin(0) + cos(0) + tanh(0)", 1.5),
         ] {
             assert_eq!(value(text), wanted, "{text}");
         }
         assert!(value("if(nan, 1, 2)").is_nan());
         assert!(value("max(nan, 1)").is_nan());
+        assert!(value("max(1, 2, nan)").is_nan());
+        assert!(value("mean(nan, nan)").is_nan());
+        assert!(value("clip(1, nan, 2)").is_nan());
     }
 
     #[test]

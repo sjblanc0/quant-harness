@@ -19,6 +19,7 @@ name = "stratac"
 path = "src/main.rs"
 
 [dependencies]
+libm = "0.2"
 clap = { version = "4", features = ["derive"] }
 miniz_oxide = "0.8"
 prost = "0.14"  # the version tract uses
