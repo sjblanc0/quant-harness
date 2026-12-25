@@ -29,6 +29,21 @@ sha2 = "0.10"
 toml = "0.8"
 tract-onnx = "0.23"
 
+[dependencies.wasmi]
+version = "2"
+default-features = false
+features = [
+    "std",
+    "stable",
+    "validate",
+    "deterministic",
+    "extra-checks",
+    "portable-dispatch",  # the other kind can overflow the stack, depending on how it is built
+]
+
+[dev-dependencies]
+wat = "1"
+
 [profile.test]
 opt-level = 1
 

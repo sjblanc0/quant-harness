@@ -3,6 +3,7 @@
 use serde::Deserialize;
 
 use crate::bytes::Reader;
+use crate::custom::Custom;
 use crate::network::Network;
 use crate::states::States;
 use crate::trees::{fits, Forest, Transform};
@@ -14,6 +15,7 @@ pub enum Data {
     Linear(Linear),
     Network(Network),
     States(States),
+    Custom(Custom),
 }
 
 /// offset + sum of weight * (value - mean) / scale, then a transform.
@@ -34,8 +36,8 @@ pub struct Linear {
 }
 
 impl Data {
-    /// Read what a trainer wrote: LightGBM text, a linear model or states as JSON, or an ONNX
-    /// network.
+    /// Read what a trainer wrote: LightGBM text, a linear model or states as JSON, an ONNX
+    /// network, or WebAssembly.
     pub fn read(bytes: &[u8]) -> Result<Data, String> {
         let text = std::str::from_utf8(bytes).ok();
         match text {
@@ -52,6 +54,7 @@ impl Data {
                 Ok(Data::Linear(linear))
             }
             Some(text) if text.starts_with("tree") => Forest::from_lightgbm(text).map(Data::Trees),
+            _ if Custom::is(bytes) => Custom::read(bytes).map(Data::Custom),
             _ => Network::from_onnx(bytes).map(Data::Network),
         }
     }
@@ -63,6 +66,7 @@ impl Data {
             Data::Linear(_) => "linear",
             Data::Network(_) => "network",
             Data::States(_) => "states",
+            Data::Custom(_) => "custom",
         }
     }
 
@@ -73,6 +77,7 @@ impl Data {
             Data::Linear(linear) => fits(&linear.features, of),
             Data::Network(network) => network.fits(of.len()),
             Data::States(states) => fits(&states.features, of),
+            Data::Custom(_) => Ok(()),
         }
     }
 
@@ -82,6 +87,7 @@ impl Data {
             Data::Linear(l) => format!("linear, {} weights", l.weights.len()),
             Data::Network(n) => format!("network, {} trained numbers", n.size()),
             Data::States(s) => format!("{} states of {} features", s.count(), s.features.len()),
+            Data::Custom(c) => format!("custom code, {} bytes", c.bytes().len()),
         }
     }
 
@@ -91,6 +97,7 @@ impl Data {
             Data::Linear(linear) => linear.to_bytes(),
             Data::Network(network) => network.to_bytes(),
             Data::States(states) => states.to_bytes(),
+            Data::Custom(custom) => custom.bytes().to_vec(),
         }
     }
 
@@ -100,6 +107,7 @@ impl Data {
             "linear" => Linear::from_bytes(bytes).map(Data::Linear),
             "network" => Network::from_onnx(bytes).map(Data::Network),
             "states" => States::from_bytes(bytes).map(Data::States),
+            "custom" => Custom::read(bytes).map(Data::Custom),
             other => Err(format!("it has an unknown kind, {other:?}")),
         }
     }

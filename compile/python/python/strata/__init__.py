@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping, Sequence
+from pathlib import Path
 from typing import Any
 
 from ._strata import Model, cli, from_bytes, load
@@ -29,8 +30,8 @@ def build(
 
     ``recipe`` is a dictionary, or TOML text. ``universe`` lists the symbols, and ``through`` is
     the last day of training data. ``data`` holds what the layers were trained to, by name: a
-    LightGBM model, a PyTorch module, the result of ``linear`` or ``states``, or the text or ONNX bytes that
-    such a model was saved as.
+    LightGBM model, a PyTorch module, the result of ``linear`` or ``states``, the text or ONNX bytes
+    that such a model was saved as, WebAssembly code, or the path of a file with any of these.
 
     ``width`` rounds results to 32 bits: ``32`` for every layer that has no width of its own in
     the recipe, or ``{"layer": 32}`` for some. Otherwise they keep 64.
@@ -110,11 +111,13 @@ def _to_bytes(name: str, given: Any) -> bytes:
     given = getattr(given, "booster_", given)  # LightGBM's scikit-learn classes hold a Booster
     if hasattr(given, "model_to_string"):
         given = given.model_to_string()
+    if isinstance(given, Path):
+        return given.read_bytes()
     if isinstance(given, str):
         return given.encode()
     if isinstance(given, (bytes, bytearray, memoryview)):
         return bytes(given)
     raise TypeError(
-        f"data {name!r}: use a LightGBM model, a PyTorch module, strata.linear(...), strata.states(...), or what one "
-        f"was saved as, not {type(given).__name__}"
+        f"data {name!r}: use a LightGBM model, a PyTorch module, strata.linear(...), "
+        f"strata.states(...), or a path or the bytes of a saved one, not {type(given).__name__}"
     )

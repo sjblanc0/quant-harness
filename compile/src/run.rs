@@ -705,6 +705,30 @@ impl Step {
                 let here = |c| self.per == Per::Market || active[c];
                 self.network(&model.runners()[&self.name], &of, &here)?
             }
+            "custom" => {
+                let (bars, count) =
+                    (self.settings.whole("history").unwrap_or(1), self.inputs.len());
+                let here = |c: usize| self.per == Per::Market || active[c];
+                let mut values = Vec::with_capacity(columns * bars * count);
+                for c in 0..columns {
+                    for bar in (0..bars).rev() {
+                        let of = |i| if here(c) { value(i, c, bar) } else { f64::NAN };
+                        values.extend((0..count).map(of));
+                    }
+                }
+                let mut sums = vec![0.0; columns];
+                for name in &self.data {
+                    let Data::Custom(code) = &model.data()[name] else { continue };
+                    let out = code.run(&values, columns, count);
+                    let out = out.map_err(|e| format!("layer {:?}: {name:?}: {e}", self.name))?;
+                    sums.iter_mut().zip(out).for_each(|(sum, v)| *sum += v);
+                }
+                let of = |(c, sum): (usize, f64)| match sum / self.data.len() as f64 {
+                    v if v.is_finite() && here(c) => vec![v],
+                    _ => vec![f64::NAN],
+                };
+                sums.into_iter().enumerate().map(of).collect()
+            }
             "long_short" => self.long_short(&taking_part(), active),
             "keep_top" => {
                 let held = |s: usize| second(s, 0) != 0.0 && !second(s, 0).is_nan();

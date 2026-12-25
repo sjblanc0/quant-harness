@@ -226,6 +226,7 @@ weights = "book"
 | `linear` | Weighted sum, optionally passed through a sigmoid | `data` |
 | `network` | Output of a neural network | `data`, `history`, `symbols` |
 | `states` | Probability of one state of a hidden Markov model, given the last bars | `data`, `state`, `history` |
+| `custom` | Result of your own code. See [Custom layers](#custom-layers) | `data`, `history` |
 
 If `data` lists several models, their predictions are averaged.
 
@@ -251,7 +252,7 @@ Cross-sectional and portfolio layers also accept `among` and `by`. See [Groups](
 | `window` | Number of bars in the window |
 | `min_bars` | Minimum number of bars in the window. Default: `window` |
 | `within` | `"session"` limits the lookback to the current session |
-| `history` | `network`, `states`: number of bars passed to the model. `wilder_mean`: number of bars before the decision at which the average starts |
+| `history` | `network`, `states`, `custom`: number of bars passed to the model. `wilder_mean`: number of bars before the decision at which the average starts |
 | `limit` | `zscore`: largest absolute value of the result |
 | `ridge` | Added to the diagonal of the covariance (`distance`) or of the regression (`exposures`). Default: 0 |
 | `state` | Number of the state, counted from 0 |
@@ -550,6 +551,52 @@ model = strata.build(recipe, universe=symbols, through="2024-06-28")
 
 Blocks that a recipe does not use are ignored.
 
+## Custom layers
+
+If no combination of layers can express a calculation, a recipe can include your own code, compiled to
+[WebAssembly](https://webassembly.org). It is stored in the `.strata` file like trained data, so the model stays a
+single file that runs anywhere.
+
+```toml
+level = { type = "custom", of = ["bars.close", "noise"], history = 60, data = "kalman" }
+```
+
+```python
+model = strata.build(
+    recipe, universe=symbols, through="2024-06-28", data={"kalman": Path("kalman.wasm")}
+)
+```
+
+The code exports its memory and two functions:
+
+| Export | Description |
+|---|---|
+| `memory` | The memory of the module. Compilers export it by default |
+| `alloc(bytes) -> address` | Returns room for the input |
+| `run(input, symbols, bars, inputs) -> address` | Computes the result and returns its address |
+
+All parameters are 32-bit integers.
+
+- The input has one 64-bit float for each symbol, bar and input, in this order, with the oldest bar first. `bars` is
+  `history`, which is 1 by default. Missing values are NaN. A symbol that sits out has only missing values.
+- The result has one 64-bit float per symbol. NaN and infinity count as missing.
+- If all inputs are series for the market, `symbols` is 1.
+
+[`examples/custom-layer`](../examples/custom-layer/kalman.rs) is a complete example in Rust. Any language that compiles
+to WebAssembly without imports works, such as C or Zig.
+
+The code runs in an interpreter that gives it nothing but its input:
+
+| Limit | |
+|---|---|
+| Access | No files, network, clock, random numbers or other programs. Code with imports is refused |
+| State | None. Every decision starts anew. Save results with [memory](#memory) instead |
+| Memory | 512 MB |
+| Time | 10 billion steps, roughly 10 seconds. The decision then fails with an error |
+| Size | 32 MB of code |
+
+Prefer built-in layers where possible. They are checked when compiling, and `strata compile` can show what they do.
+
 ## Memory
 
 By default, a decision depends only on the current inputs. `[memory]` saves the latest value of a layer, and
@@ -614,6 +661,7 @@ that name.
 | `network` | PyTorch module, or ONNX bytes | ONNX file |
 | `linear` | `strata.linear(...)` | JSON file |
 | `states` | `strata.states(...)` | JSON file |
+| `custom` | Path to a `.wasm` file | `.wasm` file |
 
 Tree models must be binary, ranking or regression models with numeric features. If the feature names
 match the names in `of`, their order must match as well.
@@ -696,6 +744,9 @@ same input produces the same bytes. All compiler checks are repeated when a file
 
 ### Security
 
-A `.strata` file contains no executable code. It is not encrypted: anyone with access to a file can read
+Loading a `.strata` file never runs native code. [Custom layers](#custom-layers) are interpreted, and can only
+turn numbers into numbers. To see whether a file has any, use `strata show`.
+
+A file is not encrypted: anyone with access to a file can read
 the recipe with `strata show` and extract the trained parameters. Credentials, account details and
 limits are configured in the deployment and are never stored in the file.

@@ -70,6 +70,7 @@ model = strata.build(
 | PyTorch | `network` | The module |
 | Linear or logistic regression | `linear` | `strata.linear(features, weights, offset, mean=, scale=, sigmoid=)` |
 | Hidden Markov model with normal distributions | `states` | `strata.states(features, means, covariances, transitions, start=, mean=, scale=)` |
+| Your own code | `custom` | Path to a WebAssembly file. See [Custom layers](strata-format.md#custom-layers) |
 
 To average several models, list them all in the recipe: `"data": ["a", "b"]`.
 
