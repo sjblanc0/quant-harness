@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use numpy::{PyArray1, PyReadonlyArray1, PyReadonlyArray2};
 use pyo3::exceptions::{PyOSError, PyValueError};
 use pyo3::prelude::*;
-use strata_core::{Feed, Network, Outcome, Problems, Shape};
+use strata_core::{Feed, Memory, Network, Outcome, Problems, Shape};
 
 fn refuse(problem: Problems) -> PyErr {
     PyValueError::new_err(problem.to_string())
@@ -78,19 +78,37 @@ impl Model {
     /// Arrays are bars x symbols, oldest bar first, with NaN where there is nothing; a pipe for
     /// the market has one column. "session" is a list of whole numbers, one per bar, that change
     /// with the session. Symbols that sit out are left out of the result.
-    fn run(&self, py: Python, pipes: Pipes) -> PyResult<BTreeMap<String, f64>> {
-        let out = self.outcome(py, pipes)?;
+    ///
+    /// `memory` is what `step` gave back for the decision before; without it this is the first.
+    #[pyo3(signature = (pipes, memory=None))]
+    fn run(&self, py: Python, pipes: Pipes, memory: Option<&str>) -> PyResult<ByName<f64>> {
+        Ok(self.step(py, pipes, memory)?.0)
+    }
+
+    /// Target weights, and the memory to pass to the next decision: text, or None if the model
+    /// keeps nothing.
+    #[pyo3(signature = (pipes, memory=None))]
+    fn step(
+        &self,
+        py: Python,
+        pipes: Pipes,
+        memory: Option<&str>,
+    ) -> PyResult<(ByName<f64>, Option<String>)> {
+        let out = self.outcome(py, pipes, memory)?;
         let taken = self.0.universe().iter().zip(out.weights).zip(out.active);
-        Ok(taken.filter(|(_, active)| *active).map(|((s, w), _)| (s.clone(), w)).collect())
+        let taken = taken.filter(|(_, active)| *active).map(|((s, w), _)| (s.clone(), w));
+        Ok((taken.collect(), (!out.memory.is_empty()).then(|| out.memory.to_text())))
     }
 
     /// The newest value of every layer, to see how a decision came about.
+    #[pyo3(signature = (pipes, memory=None))]
     fn layers<'py>(
         &self,
         py: Python<'py>,
         pipes: Pipes,
-    ) -> PyResult<BTreeMap<String, Bound<'py, PyArray1<f64>>>> {
-        let out = self.outcome(py, pipes)?;
+        memory: Option<&str>,
+    ) -> PyResult<ByName<Bound<'py, PyArray1<f64>>>> {
+        let out = self.outcome(py, pipes, memory)?;
         Ok(out.layers.into_iter().map(|(k, v)| (k, PyArray1::from_vec(py, v))).collect())
     }
 
@@ -99,10 +117,12 @@ impl Model {
     }
 }
 
+type ByName<T> = BTreeMap<String, T>;
 type Pipes<'py> = BTreeMap<String, BTreeMap<String, Bound<'py, PyAny>>>;
 
 impl Model {
-    fn outcome(&self, py: Python, pipes: Pipes) -> PyResult<Outcome> {
+    fn outcome(&self, py: Python, pipes: Pipes, memory: Option<&str>) -> PyResult<Outcome> {
+        let memory = memory.map_or(Ok(Memory::default()), Memory::from_text).map_err(refuse)?;
         let tables = pipes
             .into_iter()
             .map(|(name, fields)| Ok((name, Table::read(fields)?)))
@@ -113,7 +133,7 @@ impl Model {
                 let fields = t.fields.iter().map(|(k, v)| (k.clone(), &v[..])).collect();
                 (name.clone(), Feed { rows: t.rows, fields, session: &t.session })
             });
-            self.0.run(&feeds.collect())
+            self.0.run(&feeds.collect(), &memory)
         })
         .map_err(refuse)
     }

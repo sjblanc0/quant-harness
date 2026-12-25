@@ -11,6 +11,7 @@ mod file;
 mod formula;
 mod graph;
 mod layers;
+mod memory;
 mod network;
 mod recipe;
 mod run;
@@ -25,8 +26,9 @@ pub use cli::{cli, summary, Said};
 pub use data::{Data, Linear};
 pub use file::{Model, FORMAT};
 pub use graph::{PipePlan, Plan};
+pub use memory::Memory;
 pub use network::{Network, Shape};
-pub use recipe::{Gaps, IfMissing, Layer, Names, Output, Per, Pipe, Recipe, Source};
+pub use recipe::{Gaps, IfMissing, Layer, Names, Output, Per, Pipe, Recipe, Saved, Source};
 pub use run::{Feed, Outcome};
 pub use trees::{Forest, Transform, Tree};
 

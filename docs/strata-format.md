@@ -28,6 +28,7 @@ flat_from = "close-30m"
 | `flat_from` | no | Time from which the model holds no positions for the rest of the session |
 | `pipes` | yes | Inputs |
 | `layers` | yes | Computations |
+| `memory` | no | Values carried over to the next decision. See [Memory](#memory) |
 | `output.weights` | yes | Layer that provides the target weights |
 
 `decide` accepts these forms:
@@ -69,7 +70,7 @@ if_missing = "blank"
 | `if_missing` | `"wait"` | Behavior when data is missing. See [Missing data](deploying-models.md#missing-data) |
 | `max_age` | none | Irregular pipes: maximum age of a value, measured from the time it describes |
 | `gaps` | | `"keep"` retains rows with missing values. See [Gaps](#gaps) |
-| `from` | | `"portfolio"` provides current positions. See [Portfolio pipes](#portfolio-pipes) |
+| `from` | | `"portfolio"` or `"clock"`. See [Built-in pipes](#built-in-pipes) |
 
 Pipes can have different bar lengths. A layer sees the latest value of each pipe that was known at the
 time of the decision.
@@ -82,10 +83,9 @@ bars therefore skips missing days.
 With `gaps = "keep"`, every row counts for every symbol, and values can be missing. This is required for
 rolling computations over cross-sectional layers, such as the volatility of a market average.
 
-### Portfolio pipes
+### Built-in pipes
 
-A pipe with `from = "portfolio"` provides the current weights, with zero for symbols that are not held.
-It does not need a feed.
+Pipes with `from` are filled by the harness and do not need a feed. They use `every = "irregular"`.
 
 ```toml
 [pipes.held]
@@ -93,7 +93,22 @@ fields = ["weight"]
 per = "symbol"
 every = "irregular"
 from = "portfolio"
+
+[pipes.now]
+fields = ["sessions", "weekday"]
+per = "market"
+every = "irregular"
+from = "clock"
 ```
+
+| `from` | `per` | Fields |
+|---|---|---|
+| `"portfolio"` | `"symbol"` | `weight`: current weight, zero for symbols that are not held |
+| `"portfolio"` | `"market"` | `equity`, `cash`: account values in dollars |
+| `"clock"` | `"market"` | `sessions`: number of the current session, counted from a fixed date<br>`minutes`: minutes since that session opened<br>`weekday`: 0 for Monday to 6 for Sunday<br>`day`, `month`, `year`: date at the exchange |
+
+The current session is the one in progress, or the most recent one if the market is closed. `sessions` uses
+the same count as `decide = "every 5 sessions at close+5m"`.
 
 ## Layers
 
@@ -175,6 +190,7 @@ If `data` lists several models, their predictions are averaged.
 | `long_short` | Long the top share of symbols and short the bottom | `fraction`, `min_symbols` |
 | `keep_top` | 1 for selected symbols, otherwise 0. Inputs: score, current weights, share that can enter, share that can stay | `min_enter`, `min_stay` |
 | `capped` | Weights proportional to the input, with a maximum. An optional second input sets the total, which is 1 by default | `cap`, `min_symbols` |
+| `weights` | The input as weights, with zero for missing values. Negative values are short positions | |
 | `rebalance` | The first input, or the second (current weights) if no weight changes by `least` or more and no position is closed | `least` |
 
 ### Settings
@@ -203,10 +219,10 @@ A formula is evaluated for each symbol and bar. It must use every input listed i
 
 | | |
 |---|---|
-| Arithmetic | `+`, `-`, `*`, `/`, `^` |
+| Arithmetic | `+`, `-`, `*`, `/`, `^`, and `%` for the remainder, which is never negative |
 | Comparison | `<`, `<=`, `>`, `>=`, `==`, `!=` |
 | Logic | `and`, `or`, `not` |
-| Functions | `abs`, `exp`, `log`, `log1p`, `sqrt`, `floor`, `min`, `max`, `missing(x)`, `if(condition, then, else)` |
+| Functions | `abs`, `exp`, `log`, `log1p`, `sqrt`, `floor`, `min`, `max`, `missing(x)`, `if(condition, then, else)`, `first(a, b, ...)` for the first value that is not missing |
 | Constants | Numbers, `nan` |
 
 Comparisons with a missing value are false. Other operations on a missing value return a missing value.
@@ -224,6 +240,58 @@ strata.build(..., width={"momentum": 32})  # overrides the recipe for these laye
 ```
 
 The equivalent options are `--width 32` and `--width momentum=32`.
+
+## Memory
+
+By default, a decision depends only on the current inputs. `[memory]` saves the latest value of a layer, and
+the next decision reads it as `memory.NAME`. Layers can depend on their own previous value this way.
+
+```toml
+[memory]
+peak = { layer = "peak", per = "market", start = 0 }
+
+[layers]
+peak  = { type = "formula", of = ["account.equity", "memory.peak"], value = "max(account.equity, memory.peak)" }
+fall  = { type = "formula", of = ["account.equity", "peak"], value = "1 - account.equity / peak" }
+total = { type = "formula", of = "fall", value = "if(fall > 0.1, 0.5, 1)" }
+```
+
+| Key | Default | Description |
+|---|---|---|
+| `layer` | required | Layer to save |
+| `per` | required | `"symbol"` or `"market"`, matching the layer |
+| `start` | missing | Value before the first decision, and for symbols added by a later version |
+
+`memory.NAME` is the value saved by the previous decision. Each earlier decision counts as one bar, so
+layers with a window can look back over them. The compiler works out how many decisions to keep.
+
+```toml
+[memory]
+ret = { layer = "ret", per = "market" }
+
+[layers]
+risk = { type = "rolling_std", of = "memory.ret", window = 21, min_bars = 10 }
+```
+
+A layer that combines memory with a pipe has only its latest value, because decisions and bars are different
+series.
+
+The harness stores the memory with the deployment. It survives restarts and carries over to new versions of
+the model, matched by name and symbol. A decision that is skipped, rejected or halted leaves it unchanged.
+
+### Common patterns
+
+| Behavior | Recipe |
+|---|---|
+| Update every five sessions | `slow = if(now.sessions % 5 == 0 or missing(memory.slow), fast, memory.slow)` |
+| Smooth over time | `smooth = 0.2 * raw + 0.8 * first(memory.smooth, raw)` |
+| Ignore small changes | `used = if(abs(raw - memory.used) > 0.05, raw, memory.used)` |
+| Different thresholds to enter and exit | `on = if(memory.on, score > 0.4, score > 0.6)` |
+| Count decisions since an event | `since = if(event, 0, memory.since + 1)` |
+| Trailing stop | `top = if(memory.held, max(price, memory.top), price)` and `hit = memory.held and price < 0.9 * top` |
+
+The right-hand side is the `value` of a `formula` layer with the name on the left, which is also saved under
+that name.
 
 ## Trained data
 
@@ -252,7 +320,7 @@ The compiler rejects a recipe if:
 - a pipe or field is declared but not used
 - a layer receives an unsupported kind of input, such as per-market data where per-symbol data is
   required
-- layers depend on each other in a cycle
+- layers depend on each other in a cycle other than through `memory`
 
 All problems are reported at once. The compiler also derives the execution order, the history required
 from each pipe and the layers that depend on it. `strata show` prints this information.
@@ -270,6 +338,14 @@ weights = model.run(
 
 `run` returns a dictionary of symbol to weight. `layers` takes the same input and returns the latest
 value of every layer.
+
+For a model with [memory](#memory), `step` returns the weights and the memory to pass to the next call:
+
+```python
+memory = None
+for pipes in days:
+    weights, memory = model.step(pipes, memory)
+```
 
 - Arrays have the shape bars x symbols, in the order of `model.universe`, with the oldest bar first and
   NaN for missing values. A market pipe has one column.

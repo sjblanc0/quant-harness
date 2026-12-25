@@ -20,6 +20,7 @@ pub enum Op {
     Subtract,
     Multiply,
     Divide,
+    Remainder,
     Power,
     Negate,
     Less,
@@ -41,7 +42,11 @@ pub enum Op {
     Max,
     Missing,
     If,
+    First,
 }
+
+/// Any number of inputs.
+const ANY: usize = usize::MAX;
 
 /// Name, number of inputs.
 const FUNCTIONS: &[(&str, usize, Op)] = &[
@@ -55,6 +60,7 @@ const FUNCTIONS: &[(&str, usize, Op)] = &[
     ("max", 2, Op::Max),
     ("missing", 1, Op::Missing),
     ("if", 3, Op::If),
+    ("first", ANY, Op::First),
 ];
 
 impl Formula {
@@ -90,6 +96,9 @@ impl Formula {
             Formula::Input(i) => return inputs(*i),
             Formula::Call(op, parts) => (op, parts),
         };
+        if *op == Op::First {
+            return parts.iter().map(|p| p.at(inputs)).find(|v| !v.is_nan()).unwrap_or(f64::NAN);
+        }
         let a = parts[0].at(inputs);
         if *op == Op::If {
             return match a {
@@ -105,6 +114,7 @@ impl Formula {
             Op::Subtract => a - b,
             Op::Multiply => a * b,
             Op::Divide => a / b,
+            Op::Remainder => a.rem_euclid(b),
             Op::Power => a.powf(b),
             Op::Negate => -a,
             Op::Less => truth(a < b),
@@ -127,7 +137,7 @@ impl Formula {
             Op::Sqrt => a.sqrt(),
             Op::Floor => a.floor(),
             Op::Missing => truth(a.is_nan()),
-            Op::If => unreachable!("handled above"),
+            Op::If | Op::First => unreachable!("handled above"),
         }
     }
 }
@@ -167,8 +177,9 @@ fn split(text: &str) -> Result<Vec<String>, String> {
             _ => {
                 let two = text.get(at..at + 2);
                 at += if matches!(two, Some("<=" | ">=" | "==" | "!=")) { 2 } else { 1 };
-                const SIGNS: &[&str] =
-                    &["+", "-", "*", "/", "^", "(", ")", ",", "<", ">", "<=", ">=", "==", "!="];
+                const SIGNS: &[&str] = &[
+                    "+", "-", "*", "/", "%", "^", "(", ")", ",", "<", ">", "<=", ">=", "==", "!=",
+                ];
                 if !SIGNS.contains(&&text[start..at]) {
                     return Err(format!("{:?} is not expected there", &text[start..at]));
                 }
@@ -254,7 +265,7 @@ impl Reader<'_> {
     }
 
     fn product(&mut self) -> Read {
-        self.chain(&[("*", Op::Multiply), ("/", Op::Divide)], Self::signed)
+        self.chain(&[("*", Op::Multiply), ("/", Op::Divide), ("%", Op::Remainder)], Self::signed)
     }
 
     fn signed(&mut self) -> Read {
@@ -310,7 +321,7 @@ impl Reader<'_> {
             parts.push(self.either()?);
         }
         self.need(")")?;
-        if parts.len() != *count {
+        if *count != ANY && parts.len() != *count {
             return Err(format!("{name} takes {count} values, not {}", parts.len()));
         }
         Ok(Formula::Call(*op, parts))
@@ -342,6 +353,8 @@ mod tests {
             ("missing(nan)", 1.0),
             ("nan > 1", 0.0),
             ("nan != 1", 0.0),
+            ("17 % 5 + -1 % 5", 6.0),
+            ("first(nan, a, p.x)", 3.0),
         ] {
             assert_eq!(value(text), wanted, "{text}");
         }

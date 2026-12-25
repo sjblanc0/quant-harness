@@ -194,7 +194,7 @@ fn forge(description: &Value, data: &[u8]) -> Vec<u8> {
 
 fn pack(contents: &[u8], length: Option<u64>) -> Vec<u8> {
     let packed = miniz_oxide::deflate::compress_to_vec(contents, 1);
-    let mut out = b"\x89STRATA\n\x02\0\0\0\0\0\0\0".to_vec();
+    let mut out = b"\x89STRATA\n\x03\0\0\0\0\0\0\0".to_vec();
     out.extend(length.unwrap_or(contents.len() as u64).to_le_bytes());
     out.extend(Sha256::digest(&packed));
     out.extend(packed);

@@ -17,7 +17,7 @@ import numpy as np
 import pandas as pd
 
 from .data import StaleData
-from .feeds import Pipes
+from .feeds import Held, Pipes
 from .model import Context, Model
 from .replay import Recording
 from .schedule import Calendar, Schedule, daily, intraday
@@ -128,7 +128,10 @@ class Exported(Model):
         needs = json.dumps([pipes, about["plan"]["pipes"], about["universe"]], sort_keys=True)
         if needs not in self._pipes:
             self._pipes[needs] = self.connect(about)
-        rules = {name: pipe.get("if_missing", "wait") for name, pipe in pipes.items()}
+        rules = {  # what the harness fills itself is never late
+            name: "blank" if "from" in pipe else pipe.get("if_missing", "wait")
+            for name, pipe in pipes.items()
+        }
         return Loaded(model, fitted, self._pipes[needs], rules, read_schedule(model.decide))
 
     def schedule(self, fitted: Loaded | None) -> Schedule:
@@ -153,20 +156,25 @@ class Exported(Model):
         pipes, rules = ctx.fitted.pipes, ctx.fitted.rules
         if self.period and not pipes.loaded:
             pipes.load(*self.period)
-        view = pipes.view(ctx.now, ctx.weights if pipes.needs_portfolio else None)
-        ctx.recording = Recording(ctx.fitted.data, view)
+        held = None
+        if pipes.needs_portfolio:
+            held = Held(ctx.weights, ctx.account.equity, ctx.account.cash)
+        view, memory = pipes.view(ctx.now, held), ctx.state.get("memory")
+        ctx.recording = Recording(ctx.fitted.data, view, memory)
         for name, share in _missing(view).items():
             rule = rules[name]
             if share and (rule == "skip_decision" or (share == 1 and rule != "blank")):
                 some = "every symbol" if share == 1 else "some symbols"
                 ctx.note = f"{name}: no data for {some}"
                 return None
-        weights = ctx.recording.weights = ctx.fitted.model.run(view)
+        weights, memory = ctx.fitted.model.step(view, memory)
+        ctx.recording.weights = weights
         if not weights:  # which is not the same as a model that wants to hold nothing
             ctx.note = "no symbol has all of its data"
             return None
         if skipped := len(ctx.fitted.model.universe) - len(weights):
             ctx.note = f"{skipped} symbols skipped for lack of data"
+        ctx.state["memory"] = memory  # the engine keeps it if the decision is carried out
         return weights
 
     def _flat(self, ctx: Context) -> bool:

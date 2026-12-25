@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 use crate::data::Data;
 use crate::graph::{Input, Step};
 use crate::layers::Takes;
+use crate::memory::{Memory, Recalled, MEMORY};
 use crate::network::Runner;
 use crate::recipe::{Gaps, IfMissing, Per, Source};
 use crate::{Model, Result};
@@ -31,6 +32,8 @@ pub struct Outcome {
     pub layers: BTreeMap<String, Vec<f64>>,
     /// Zero means to hold nothing. NaN means the symbol sat out.
     pub weights: Vec<f64>,
+    /// For the next decision.
+    pub memory: Memory,
 }
 
 /// A feed's columns, and for each the rows that are its bars, newest first.
@@ -47,7 +50,8 @@ type BySymbol = [(usize, f64)];
 type Values = Vec<Vec<f64>>;
 
 impl Model {
-    pub fn run(&self, feeds: &BTreeMap<String, Feed>) -> Result<Outcome> {
+    /// One decision. `memory` is what the last one gave back, or empty for the first.
+    pub fn run(&self, feeds: &BTreeMap<String, Feed>, memory: &Memory) -> Result<Outcome> {
         let symbols = self.universe().len();
         let mut series = BTreeMap::new();
         for (name, pipe) in &self.recipe().pipes {
@@ -61,13 +65,17 @@ impl Model {
         if let Some(name) = feeds.keys().find(|name| !self.recipe().pipes.contains_key(*name)) {
             return Err(format!("there is no pipe {name:?}").into());
         }
+        let recalled = memory.recall(self);
+        let decisions = recalled.values().flatten().map(Vec::len).max().unwrap_or(1);
+        let past = Feed { rows: decisions, fields: BTreeMap::new(), session: &[] };
+        series.insert(MEMORY, Series::new(&past, 1, usize::MAX, Gaps::Keep));
         if let Some(name) = self.steps().iter().find_map(|step| step.without_sessions(&series)) {
             return Err(format!("pipe {name:?} needs a session for every row").into());
         }
 
         let mut active = vec![true; symbols];
         for (name, pipe) in &self.recipe().pipes {
-            if pipe.if_missing == IfMissing::Blank || pipe.from == Source::Portfolio {
+            if pipe.if_missing == IfMissing::Blank || pipe.from != Source::Feed {
                 continue;
             }
             let data = &series[name.as_str()];
@@ -82,7 +90,7 @@ impl Model {
 
         let mut done: Vec<Values> = vec![];
         for step in self.steps() {
-            let mut values = step.run(&series, &done, &active, self)?;
+            let mut values = step.run(&series, &recalled, &done, &active, self)?;
             if step.settings.narrow() {
                 values.iter_mut().flatten().for_each(|v| *v = f64::from(*v as f32));
             }
@@ -92,7 +100,8 @@ impl Model {
         let layers: BTreeMap<_, _> =
             self.steps().iter().zip(&done).map(|(s, v)| (s.name.clone(), newest(v))).collect();
         let weights = layers[&self.recipe().output.weights].clone();
-        Ok(Outcome { active, layers, weights })
+        let memory = Memory::save(self, recalled, &layers);
+        Ok(Outcome { active, layers, weights, memory })
     }
 }
 
@@ -146,6 +155,7 @@ impl Step {
     fn run(
         &self,
         series: &BTreeMap<&str, Series>,
+        memory: &Recalled,
         done: &[Values],
         active: &[bool],
         model: &Model,
@@ -164,7 +174,7 @@ impl Step {
             .inputs
             .iter()
             .map(|input| match input {
-                Input::Step(_) => None,
+                Input::Step(_) | Input::Memory(_) => None,
                 Input::Field(pipe, field) => {
                     let s = &series[pipe.as_str()];
                     let values = &s.feed.fields[field];
@@ -182,6 +192,7 @@ impl Step {
             .zip(&fields)
             .map(|(input, field)| match (input, field) {
                 (Input::Step(step), _) => &done[*step],
+                (Input::Memory(name), _) => &memory[name],
                 (_, Some(values)) => values,
                 _ => unreachable!("just made"),
             })
@@ -459,6 +470,7 @@ impl Step {
                 let budget = if self.inputs.len() == 2 { second(0, 0) } else { 1.0 };
                 self.capped(&taking_part(), columns, budget)
             }
+            "weights" => (0..columns).map(|s| vec![zero_if_missing(first(s, 0))]).collect(),
             "rebalance" => {
                 let new = |s| zero_if_missing(first(s, 0));
                 let old = |s| zero_if_missing(second(s, 0));

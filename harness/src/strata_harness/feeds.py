@@ -19,7 +19,8 @@ from .schedule import Calendar
 
 IRREGULAR = "irregular"
 SLACK = 5  # extra sessions, so that a symbol with gaps still has enough bars
-PORTFOLIO = "portfolio"  # a pipe with the weights held now; it takes no feed
+# Pipes that take no feed: the harness itself knows what is held, and what time it is.
+PORTFOLIO, CLOCK = "portfolio", "clock"
 LOOKBACK = pd.Timedelta("730D")  # how old an irregular value may be if its pipe has no max_age
 
 
@@ -47,6 +48,15 @@ class Feed(Protocol):
 
 
 @dataclass(frozen=True)
+class Held:
+    """The portfolio at the time of a decision, for models that ask."""
+
+    weights: Mapping[str, float] = field(default_factory=dict)  # as fractions of equity
+    equity: float = math.nan
+    cash: float = math.nan
+
+
+@dataclass(frozen=True)
 class Connection:
     """A feed, and its own names for the pipe's fields where they differ."""
 
@@ -59,8 +69,9 @@ class Pipes:
 
     def __init__(self, model: dict, feeds: Mapping[str, Connection], cal: Calendar):
         every, plans = model["recipe"]["pipes"], model["plan"]["pipes"]
-        pipes = {name: pipe for name, pipe in every.items() if pipe.get("from") != PORTFOLIO}
-        self._held, self._universe = sorted(every.keys() - pipes), model["universe"]
+        pipes = {name: pipe for name, pipe in every.items() if pipe.get("from", "feed") == "feed"}
+        self._own = {name: every[name] for name in sorted(every.keys() - pipes)}
+        self._universe, self._cal = model["universe"], cal
         problems = [f"[feeds.{name}]: the model has no such pipe" for name in feeds.keys() - pipes]
         for name, pipe in pipes.items():
             layers = ", ".join(plans[name]["feeds"])
@@ -82,7 +93,7 @@ class Pipes:
 
     @property
     def needs_portfolio(self) -> bool:
-        return bool(self._held)
+        return any(pipe["from"] == PORTFOLIO for pipe in self._own.values())
 
     def load(self, start: pd.Timestamp, end: pd.Timestamp) -> None:
         """Fetch everything that decisions in [start, end] look at."""
@@ -96,22 +107,39 @@ class Pipes:
             pipe.refresh(now)
         self.loaded = True
 
-    def view(
-        self, now: pd.Timestamp, held: Mapping[str, float] | None = None
-    ) -> dict[str, dict[str, np.ndarray]]:
+    def view(self, now: pd.Timestamp, held: Held | None = None) -> dict[str, dict[str, np.ndarray]]:
         """What was known at ``now``, in the form ``strata.Model.run`` takes.
 
         The newest row of a regular pipe is always the newest bar that has ended. If its values
         have not arrived they are missing; an older bar never takes their place.
 
-        ``held`` are the weights in the portfolio, for models that ask. Without it they are zero.
+        ``held`` is the portfolio. Without it the weights are zero.
         """
         view = {name: pipe.view(now) for name, pipe in self._pipes.items()}
-        if self._held:
-            now_held = held if held is not None else {}
-            weights = np.array([[now_held.get(symbol, 0.0) for symbol in self._universe]])
-            view |= {name: {"weight": weights} for name in self._held}
+        for name, pipe in self._own.items():
+            if pipe["from"] == CLOCK:
+                row = _clock(now, self._cal)
+            else:
+                held = held or Held()
+                weights = [held.weights.get(symbol, 0.0) for symbol in self._universe]
+                row = {"weight": weights, "equity": [held.equity], "cash": [held.cash]}
+            view[name] = {field: np.array([row[field]], dtype=float) for field in pipe["fields"]}
         return view
+
+
+def _clock(now: pd.Timestamp, cal: Calendar) -> dict[str, list[float]]:
+    """The date at the exchange, and the session in progress or the latest one."""
+    opens = cal._hours["open"]
+    session = opens.searchsorted(now, side="right") - 1
+    local = now.tz_convert(cal.tz)
+    return {
+        "sessions": [session],  # counted as "every 5 sessions" does
+        "minutes": [(now - opens.iat[session]) / pd.Timedelta("1min")],
+        "weekday": [local.weekday()],
+        "day": [local.day],
+        "month": [local.month],
+        "year": [local.year],
+    }
 
 
 def misfits(pipe: dict, connection: Connection) -> list[str]:

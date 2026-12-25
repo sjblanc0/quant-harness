@@ -128,7 +128,7 @@ output.weights = "w"
     view = {"p": {"x": x, "session": np.arange(60) // 10}}
     for text, rows in ((recipe, 30), (short, 12)):
         model = strata.build(text, universe=["A", "B", "C"], through="2024-06-28")
-        kept = unpack(Recording(model.to_bytes(), view).pack())
+        kept, _ = unpack(Recording(model.to_bytes(), view).pack())
         assert len(kept["p"]["x"]) == rows
         for name, values in model.layers(view).items():
             np.testing.assert_array_equal(model.layers(kept)[name], values)
