@@ -224,6 +224,9 @@ pub const KINDS: &[Kind] = &[
     Kind { name: "market_mean", about: "mean over the symbols", ..MARKET },
     Kind { name: "market_sum", about: "sum over the symbols", ..MARKET },
     Kind { name: "market_std", about: "standard deviation over the symbols", ..MARKET },
+    Kind { name: "market_max", about: "highest over the symbols", ..MARKET },
+    Kind { name: "market_min", about: "lowest over the symbols", ..MARKET },
+    Kind { name: "market_count", about: "how many symbols have a value", ..MARKET },
     Kind {
         name: "market_quantile",
         about: "the value that `share` of the symbols are below",
@@ -307,6 +310,16 @@ pub const KINDS: &[Kind] = &[
 ];
 
 impl Kind {
+    /// Whether it can be told which symbols to compare.
+    pub fn takes_among(&self) -> bool {
+        self.across_symbols && self.name != "rebalance"
+    }
+
+    /// Whether it can work on groups of symbols side by side.
+    pub fn takes_by(&self) -> bool {
+        self.across_symbols && self.gives != Gives::Weights && self.name != "keep_top"
+    }
+
     pub fn find(name: &str) -> Result<&'static Kind, String> {
         KINDS.iter().find(|k| k.name == name).ok_or_else(|| {
             let known: Vec<_> = KINDS.iter().map(|k| k.name).collect();

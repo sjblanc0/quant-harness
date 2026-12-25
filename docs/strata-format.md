@@ -28,6 +28,7 @@ flat_from = "close-30m"
 | `flat_from` | no | Time from which the model holds no positions for the rest of the session |
 | `pipes` | yes | Inputs |
 | `layers` | yes | Computations |
+| `groups` | no | Named sets of symbols. See [Groups](#groups) |
 | `memory` | no | Values carried over to the next decision. See [Memory](#memory) |
 | `output.weights` | yes | Layer that provides the target weights |
 
@@ -170,7 +171,7 @@ weights = "book"
 | `rank` | Rank among symbols, scaled from -1 to 1 | |
 | `rank_share` | Percentile rank among symbols; the highest is 1 | |
 | `place` | Ordinal rank; the highest value is 1 | |
-| `market_mean`, `market_sum`, `market_std` | Statistic over all symbols | |
+| `market_mean`, `market_sum`, `market_std`, `market_max`, `market_min`, `market_count` | Statistic over all symbols | |
 | `market_quantile` | Quantile over all symbols | `share` |
 
 **Models**
@@ -192,6 +193,8 @@ If `data` lists several models, their predictions are averaged.
 | `capped` | Weights proportional to the input, with a maximum. An optional second input sets the total, which is 1 by default | `cap`, `min_symbols` |
 | `weights` | The input as weights, with zero for missing values. Negative values are short positions | |
 | `rebalance` | The first input, or the second (current weights) if no weight changes by `least` or more and no position is closed | `least` |
+
+Cross-sectional and portfolio layers also accept `among` and `by`. See [Groups](#groups).
 
 ### Settings
 
@@ -240,6 +243,73 @@ strata.build(..., width={"momentum": 32})  # overrides the recipe for these laye
 ```
 
 The equivalent options are `--width 32` and `--width momentum=32`.
+
+## Groups
+
+By default, cross-sectional and portfolio layers use every symbol that has data. Two settings change that:
+
+| Setting | Effect | Applies to |
+|---|---|---|
+| `among` | Uses only the symbols for which this input is true | Cross-sectional and portfolio layers, except `rebalance` |
+| `by` | Treats symbols with the same value of this input as separate groups | Cross-sectional layers |
+
+Both take any input with one value per symbol: a layer, a pipe field or a named group. A missing value excludes
+the symbol.
+
+`[groups]` names fixed sets of symbols. An input refers to one as `group.NAME`, which is 1 for its members
+and 0 for the others.
+
+```toml
+[groups]
+hedges = ["SPY", "IWM"]
+stocks = { except = "hedges" }
+
+[layers]
+strength = { type = "rank", of = "r20", among = "group.stocks", by = "company.sector" }
+liquid   = { type = "formula", of = ["dollars", "group.stocks"], value = "group.stocks and dollars > 1e7" }
+book     = { type = "long_short", of = "strength", fraction = 0.1, among = "liquid" }
+```
+
+Symbols that are left out have a missing value in cross-sectional layers and a weight of zero in portfolio
+layers. With `by`, a statistic such as `market_mean` gives each symbol the value of its own group.
+
+### One symbol as a market series
+
+A statistic over a group with one member gives that symbol's value to all others:
+
+```toml
+[groups]
+spy = ["SPY"]
+
+[layers]
+index = { type = "market_sum", of = "bars.close", among = "group.spy" }
+trend = { type = "rolling_mean", of = "index", window = 200 }
+```
+
+Looking back over such a layer requires a pipe with [`gaps = "keep"`](#gaps).
+
+### Several strategies in one model
+
+A model can hold several books and combine them into one set of weights. Positions that offset each other are
+netted before anything is traded. With [memory](#memory), each book can keep a record of its own returns:
+
+```toml
+[memory]
+book_a = { layer = "book_a", per = "symbol", start = 0 }
+ret_a  = { layer = "ret_a", per = "market" }
+# the same for b
+
+[layers]
+r      = { type = "return", of = "bars.close", bars = 1 }
+made_a = { type = "formula", of = ["memory.book_a", "r"], value = "memory.book_a * r" }
+ret_a  = { type = "market_sum", of = "made_a" }
+risk_a = { type = "rolling_std", of = "memory.ret_a", window = 63, min_bars = 20 }
+# the same for b
+net    = { type = "formula", of = ["risk_a", "risk_b", "book_a", "book_b"], value = "(book_a / risk_a + book_b / risk_b) / (1 / risk_a + 1 / risk_b)" }
+weights = { type = "weights", of = "net" }
+```
+
+`r` must cover the time between two decisions, here one day.
 
 ## Memory
 
@@ -321,7 +391,7 @@ The optional keys are `mean`, `scale` and `sigmoid`.
 The compiler rejects a recipe if:
 
 - a layer refers to a pipe, field or layer that does not exist
-- a pipe or field is declared but not used
+- a pipe, field, group or saved value is declared but not used
 - a layer receives an unsupported kind of input, such as per-market data where per-symbol data is
   required
 - layers depend on each other in a cycle other than through `memory`

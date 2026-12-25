@@ -28,7 +28,9 @@ pub use file::{Model, FORMAT};
 pub use graph::{PipePlan, Plan};
 pub use memory::Memory;
 pub use network::{Network, Shape};
-pub use recipe::{Gaps, IfMissing, Layer, Names, Output, Per, Pipe, Recipe, Saved, Source};
+pub use recipe::{
+    Except, Gaps, Group, IfMissing, Layer, Names, Output, Per, Pipe, Recipe, Saved, Source,
+};
 pub use run::{Feed, Outcome};
 pub use trees::{Forest, Transform, Tree};
 

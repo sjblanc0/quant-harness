@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
 
-use crate::{IfMissing, Model, Per, Widths};
+use crate::{Group, IfMissing, Model, Per, Widths};
 
 /// Compile layered trading models, and look inside them.
 #[derive(Parser)]
@@ -182,6 +182,14 @@ pub fn summary(model: &Model) -> String {
         line(format!("          feeds {}", plan.pipes[name].feeds.join(", ")));
     }
     line(format!("layers  {} -> weights", plan.order.join(" -> ")));
+    for (name, group) in &recipe.groups {
+        let about = match group {
+            Group::Symbols(symbols) if symbols.len() > 8 => format!("{} symbols", symbols.len()),
+            Group::Symbols(symbols) => symbols.join(", "),
+            Group::Except(rest) => format!("all but {}", rest.except.list().join(", ")),
+        };
+        line(format!("group   {name}: {about}"));
+    }
     for (name, saved) in &recipe.memory {
         let per = if saved.per == Per::Symbol { "per symbol" } else { "for the market" };
         let count = plan.memory[name];

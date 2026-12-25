@@ -500,7 +500,7 @@ fn mistakes_with_memory_are_explained() {
             "type = \"long_short\", fraction = 0.4, of = \"third\"",
             "or the memory reaches it",
         ),
-        ("[layers]", "[layers]\nmemory = { type = \"log\", of = \"p.x\" }", "the name is taken"),
+        ("[layers]", "[layers]\nmemory = { type = \"log\", of = \"p.x\" }", "the name is reserved"),
         (
             r#"{ type = "formula", of = "hold", value = "hold / 3" }"#,
             r#"{ type = "lag", of = "memory.held", bars = 1, within = "session" }"#,
