@@ -30,7 +30,7 @@ uv tool install ./harness --with ./compile/python
 ```
 
 To install without Strata support, omit `--with ./compile/python`. See
-[Installation](docs/installation.md) for pip, systemd and server setups.
+[Installation](docs/installation.md) for pip and system-wide setups.
 
 ## Quick start
 
@@ -141,7 +141,6 @@ The full index is in [`docs/`](docs/README.md).
 | [`compile/`](compile) | Strata compiler and runtime, in Rust, with Python bindings |
 | [`docs/`](docs) | Documentation |
 | [`examples/`](examples) | Example models and deployments |
-| [`packaging/`](packaging) | systemd units |
 
 ## Project status
 

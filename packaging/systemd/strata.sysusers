@@ -1,2 +1,0 @@
-# The account the daemon runs as: /etc/sysusers.d/strata.conf
-u strata - "Strata trading daemon" /var/lib/strata

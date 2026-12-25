@@ -38,8 +38,9 @@ Both the setting and the flag are required. Paper and live records are stored se
 
 ## Running continuously
 
-The host must be awake at decision times. On a server, use the
-[systemd service](installation.md#system-installation).
+The host must be awake at decision times. `strata up -d` does not restart the daemon after a crash or a
+reboot. For that, run `strata up` under a service manager. Without `-d`, it stays in the foreground,
+logs to standard error, and stops cleanly on `SIGTERM`. Allow at least 60 seconds for it to stop.
 
 As an alternative to the daemon, run `strata tick` from cron at intervals shorter than `grace`.
 
@@ -70,8 +71,8 @@ Neither command closes positions. To close them, halt the deployment and use the
 ## Monitoring
 
 `strata status` summarizes all deployments, and `strata log NAME` lists recent events. The daemon log
-is `daemon.log` in the [records directory](configuration.md#file-locations), or the journal when run
-by systemd.
+is `daemon.log` in the [records directory](configuration.md#file-locations). Without
+`-d`, the daemon logs to standard error instead.
 
 ### Dashboard
 
