@@ -31,7 +31,8 @@ strata compile day-1.strata
 ```
 
 `check` reports problems without compiling. `compile` writes `day-1.sco`, which the harness runs. From
-Python, use `strata.build(Path("day-1.strata"))`.
+Python, use `strata.build(Path("day-1.strata"))`. See [Editor support](editors.md) for highlighting and
+completion.
 
 ## Structure of a script
 

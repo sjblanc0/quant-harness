@@ -4,6 +4,7 @@ That scripts give the same weights as recipes is tested everywhere else: see con
 """
 
 import ast
+import builtins
 import io
 import json
 import random
@@ -13,7 +14,9 @@ from pathlib import Path
 import numpy as np
 import pytest
 import strata
+from scripts import check_calls, stubs
 from strata import Script
+from strata._strata import words
 
 HEAD = """\
 model(name="t", decide="daily at close+5m", universe=["A", "B", "C"], through="2024-06-28")
@@ -447,9 +450,18 @@ def test_the_examples_of_the_documentation(tmp_path):
             assert all("is never used" in line for line in found), f"{problem}\n{text}"
 
 
-def test_the_documentation_has_every_type_and_function():
-    from strata._strata import words
+def test_editors_know_every_name():
+    declared = stubs()
+    unknown = [w for w in words() if w not in declared and not hasattr(builtins, w)]
+    assert unknown == ["memory"]  # it has no meaning, but would be confused with a recipe's
+    check_calls(WHOLE, declared)
+    for part in PAGE.read_text().split("```python\n")[1:]:
+        check_calls(part.split("```")[0], declared)
+    with pytest.raises(TypeError):
+        check_calls("rank(a, size=1)", declared)
 
+
+def test_the_documentation_has_every_type_and_function():
     page = PAGE.read_text() + PAGE.with_name("strata-format.md").read_text()
     ways = "`{}", "{}(", "{}[", " {} "
     assert not [w for w in words() if not any(way.format(w) in page for way in ways)]

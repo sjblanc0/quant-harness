@@ -40,7 +40,7 @@ pub use file::{Model, FORMAT};
 pub use graph::{PipePlan, Plan};
 #[doc(hidden)]
 pub use language::syntax_of;
-pub use language::{check, trained_kind, words, Checked, Given, Script, Supply};
+pub use language::{check, stubs, trained_kind, words, Checked, Given, Script, Supply};
 pub use memory::Memory;
 pub use network::{Network, Shape};
 pub use recipe::{

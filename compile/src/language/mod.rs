@@ -2,6 +2,7 @@
 
 mod functions;
 mod meaning;
+mod stubs;
 mod syntax;
 mod tokens;
 mod types;
@@ -14,6 +15,7 @@ use serde_json::Value;
 
 use crate::{build_with, Model, Problems, Result, Widths};
 use meaning::{At, Meaning};
+pub use stubs::stubs;
 
 /// Where something is in a script. Both count from 1, and columns count characters.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

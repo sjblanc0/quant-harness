@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import ast
+import inspect
 import json
 import re
 from keyword import iskeyword
@@ -152,3 +154,22 @@ def _formula(text: str, value) -> str:
         piece, at = one(at)
         out.append(piece)
     return " ".join(out)
+
+
+def stubs() -> dict[str, Any]:
+    """What `strata stubs` declares."""
+    text, code = strata.cli(["stubs"])
+    assert code == 0
+    names: dict[str, Any] = {}
+    exec(text, names)
+    return names | names["__annotations__"]
+
+
+def check_calls(text: str, names: dict[str, Any]) -> None:
+    """Every call of a built-in function has arguments that its declaration knows."""
+    for node in ast.walk(ast.parse(text)):
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+            function = names.get(node.func.id)
+            if inspect.isfunction(function):
+                named = {keyword.arg: 0 for keyword in node.keywords}
+                inspect.signature(function).bind(*node.args, **named)

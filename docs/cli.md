@@ -42,6 +42,10 @@ Without the harness, use `python -m strata compile FILE`.
 | `--width [LAYER=]BITS` | [Numeric width](strata-format.md#numeric-width), 32 or 64. Repeatable |
 | `-o`, `--out FILE` | Output file. Default: the model name with the extension `.sco` |
 
+### `strata stubs`
+
+Print the built-in names of scripts as Python declarations, for [editors](editors.md).
+
 ### `strata layers`
 
 List the available layer types.
