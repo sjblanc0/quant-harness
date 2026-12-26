@@ -173,10 +173,129 @@ fn build(
     strata_core::build_with(recipe, &data, universe, through, &widths).map(Model).map_err(refuse)
 }
 
-/// Run `strata compile` or another command of the compiler: what it said, and its exit code.
+/// A script that was checked.
+#[pyclass(frozen, module = "strata")]
+struct Script(strata_core::Checked);
+
+#[pymethods]
+impl Script {
+    /// `modules` has what the Python modules it imports define, by module and name: the type of a
+    /// layer for a trained model, a list of them, other values as JSON after an "=", or what is
+    /// wrong with it after an "!".
+    #[new]
+    #[pyo3(signature = (file, text, folder, data, modules))]
+    fn new(
+        file: String,
+        text: String,
+        folder: PathBuf,
+        data: BTreeMap<String, String>,
+        modules: BTreeMap<String, BTreeMap<String, Vec<String>>>,
+    ) -> PyResult<Script> {
+        let kind = |name: &str| {
+            strata_core::trained_kind(name)
+                .ok_or_else(|| PyValueError::new_err(format!("no layer has the type {name:?}")))
+        };
+        let mut supply = strata_core::Supply::default();
+        for (name, given) in &data {
+            supply.data.insert(name.clone(), kind(given)?);
+        }
+        for (module, names) in modules {
+            let mut found = BTreeMap::new();
+            for (name, given) in names {
+                let given = match &given[..] {
+                    [one] if one.starts_with('=') => {
+                        let value = serde_json::from_str(&one[1..]);
+                        let value = value.map_err(|e| PyValueError::new_err(e.to_string()))?;
+                        strata_core::Given::Fixed(value)
+                    }
+                    [one] if one.starts_with('!') => strata_core::Given::Refused(one[1..].into()),
+                    [one] => strata_core::Given::Trained(kind(one)?),
+                    several => strata_core::Given::Several(
+                        several.iter().map(|k| kind(k)).collect::<PyResult<_>>()?,
+                    ),
+                };
+                found.insert(name, given);
+            }
+            supply.modules.insert(module, found);
+        }
+        let script = strata_core::Script { file, text };
+        strata_core::check(script, &folder, &supply).map(Script).map_err(refuse)
+    }
+
+    /// The same model as pipes, layers and an output, as JSON.
+    #[getter]
+    fn recipe(&self) -> String {
+        self.0.recipe.to_string()
+    }
+
+    #[getter]
+    fn universe(&self) -> Option<Vec<String>> {
+        self.0.universe.clone()
+    }
+
+    #[getter]
+    fn through(&self) -> Option<String> {
+        self.0.through.clone()
+    }
+
+    /// The trained data it uses. From Python: its module, its name, and which of a list.
+    #[getter]
+    fn data(&self) -> BTreeMap<String, Option<(String, String, usize)>> {
+        self.0.data.clone()
+    }
+
+    /// The names it takes from each Python module.
+    #[getter]
+    fn python(&self) -> BTreeMap<String, Vec<String>> {
+        let names = |names: &std::collections::BTreeSet<String>| names.iter().cloned().collect();
+        self.0.python.iter().map(|(module, n)| (module.clone(), names(n))).collect()
+    }
+
+    fn build(
+        &self,
+        data: BTreeMap<String, Vec<u8>>,
+        universe: Option<Vec<String>>,
+        through: Option<&str>,
+        all_width: Option<u64>,
+        widths: BTreeMap<String, u64>,
+    ) -> PyResult<Model> {
+        let widths = strata_core::Widths { all: all_width, layers: widths };
+        self.0.build(&data, universe, through, &widths).map(Model).map_err(refuse)
+    }
+}
+
+/// The names that have a meaning of their own in a script.
 #[pyfunction]
-fn cli(args: Vec<String>) -> (String, u8) {
-    let said = strata_core::cli("strata", &args);
+fn words() -> Vec<&'static str> {
+    strata_core::words()
+}
+
+/// The type of layer that trained data is for.
+#[pyfunction]
+fn kind_of(data: &[u8]) -> PyResult<&'static str> {
+    strata_core::Data::read(data).map(|d| d.kind()).map_err(PyValueError::new_err)
+}
+
+/// Run a command of the compiler: what it said, and its exit code. `build` compiles a script, and
+/// gives the bytes of the model, or text that says what is wrong.
+#[pyfunction]
+fn cli(args: Vec<String>, build: Bound<PyAny>) -> (String, u8) {
+    let run = |order: strata_core::Order| -> PyResult<Result<strata_core::Model, String>> {
+        let widths = order.widths;
+        let data: BTreeMap<String, std::borrow::Cow<[u8]>> = order
+            .data
+            .iter()
+            .map(|(name, bytes)| (name.clone(), bytes.as_slice().into()))
+            .collect();
+        let given = (order.file, data, order.universe, order.through, widths.all, widths.layers);
+        let done = build.call1(given)?;
+        if let Ok(problem) = done.extract::<String>() {
+            return Ok(Err(problem));
+        }
+        let model = strata_core::Model::from_bytes(done.extract::<&[u8]>()?);
+        Ok(model.map_err(|problems| problems.to_string()))
+    };
+    let said = strata_core::cli_with("strata", &args, &|order| Ok(run(order)??));
     (said.text, said.code)
 }
 
@@ -225,6 +344,9 @@ fn _syntax(script: &str) -> PyResult<String> {
 #[pymodule]
 fn _strata(m: &Bound<PyModule>) -> PyResult<()> {
     m.add_class::<Model>()?;
+    m.add_class::<Script>()?;
+    m.add_function(wrap_pyfunction!(kind_of, m)?)?;
+    m.add_function(wrap_pyfunction!(words, m)?)?;
     m.add_function(wrap_pyfunction!(build, m)?)?;
     m.add_function(wrap_pyfunction!(expand, m)?)?;
     m.add_function(wrap_pyfunction!(cli, m)?)?;

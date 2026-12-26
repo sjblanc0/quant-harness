@@ -110,6 +110,37 @@ def test_a_deployment_trains_on_what_it_collected(desk):
     assert not list((desk.data / "training").glob("job-*"))
 
 
+def test_a_script_trains_in_the_module_that_it_imports(desk):
+    write(
+        desk.root / "day.strata",
+        "from training import score_model, symbols, through\n"
+        'model(name="m", decide="daily at close+5m", universe=symbols, through=through)\n'
+        'bars = pipe("price", per="symbol", every="1D")\n'
+        "r = change(bars.price, 2)\n"
+        "score = score_model(r)\n"
+        "output(weights=long_short(score, 0.34))\n",
+    )
+    write(
+        desk.root / "training.py",
+        "import strata\n"
+        "job = strata.job()\n"
+        "symbols, through = job.symbols, job.through\n"
+        "days = job.read('bars')['time'].dt.date.nunique()\n"
+        "score_model = strata.linear(['r'], [days])\n",
+    )
+    command = """
+        from pathlib import Path
+        import strata
+        strata.job().save(strata.build(Path("day.strata")))
+    """
+    e = deploy(desk, script=command).build_engine(Store(), at("2024-06-03 13:00"))
+    e.run_due(lambda: at("2024-06-03 13:10"))
+    e.run_due(lambda: at("2024-06-03 22:00"))
+    e.wait()
+    assert fits(e)[-1][:2] == ("06-03T22:00", "done"), fits(e)
+    assert weights(e) >= 5 and e.fitted.model.through == "2024-06-03"
+
+
 def test_a_new_file_comes_before_what_was_trained(desk):
     d, store = deploy(desk), Store()
     e = d.build_engine(store, at("2024-06-03 13:00"))

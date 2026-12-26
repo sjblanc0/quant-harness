@@ -61,7 +61,7 @@ The daemon serves the dashboard at <http://127.0.0.1:8788>. Stop it with `strata
 | `strata up` | Start the daemon and the dashboard |
 | `strata status` | Show the state of each deployment |
 | `strata log NAME` | Show recent activity |
-| `strata compile RECIPE` | Compile a trained model into a `.sco` file |
+| `strata compile FILE` | Compile a trained model into a `.sco` file |
 | `strata show MODEL` | Validate and describe a compiled model |
 | `strata install FILE` | Install a compiled model |
 

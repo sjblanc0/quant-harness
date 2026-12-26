@@ -79,6 +79,14 @@ def test_compile_is_part_of_the_same_command(home):
     assert strata.load("day-1.sco").universe == ["A", "B"]
     assert "rolling_mean" in run("layers").output
     assert "strata compile" in run("compile", "--help").output
+    script = write(
+        home / "work" / "day-2.strata",
+        'model(name="day-2", decide="daily at close+5m", universe=["A"], through="2024-05-31")\n'
+        'bars = pipe("close", per="symbol", every="1D")\n'
+        "output(weights=weights(rolling_mean(bars.close, 5)))\n",
+    )
+    assert "no problems found" in run("check", script).output
+    assert "wrote   day-2.sco" in run("compile", script).output
     wrong = run(*how, "--data", "nothing", ok=False)
     assert wrong.exit_code == 1 and "NAME=FILE" in wrong.stderr
 

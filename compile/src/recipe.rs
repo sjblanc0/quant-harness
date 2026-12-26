@@ -111,6 +111,9 @@ pub struct Layer {
     /// Trained data. Several are averaged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub data: Option<Names>,
+    /// What the trained data calls the inputs, if not by their own names.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub features: Option<Vec<String>>,
     #[serde(flatten)]
     pub settings: BTreeMap<String, Value>,
 }
