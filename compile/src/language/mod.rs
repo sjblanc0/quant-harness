@@ -79,6 +79,8 @@ pub enum Given {
     Several(Vec<&'static str>),
     /// Text, a number or a list of them.
     Fixed(Value),
+    /// Something that a script cannot use, and why.
+    Refused(String),
 }
 
 /// What a script takes from outside. Nothing is needed to check one.
@@ -182,7 +184,7 @@ impl Checked {
             let modules = modules.join(", ");
             return Err(format!(
                 "{} imports {modules} from Python, which only the Python package strata can run; \
-                 or give the trained data by name",
+                 or give the trained models with --data",
                 self.scripts[0].file
             )
             .into());

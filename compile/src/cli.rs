@@ -64,13 +64,30 @@ pub struct Said {
     pub code: u8,
 }
 
+/// A script to compile, and what the command line says about it.
+pub struct Order {
+    pub file: PathBuf,
+    pub data: BTreeMap<String, Vec<u8>>,
+    pub universe: Option<Vec<String>>,
+    pub through: Option<String>,
+    pub widths: Widths,
+}
+
+/// Compiles a script. Python has its own way, which can also run what the script imports.
+pub type Build<'a> = &'a dyn Fn(Order) -> Result<Model, Box<dyn Error>>;
+
 /// Run one command. `name` is what the program is called, and `args` is what follows it.
 pub fn cli(name: &'static str, args: &[String]) -> Said {
+    cli_with(name, args, &build_script)
+}
+
+/// The same, with another way to compile scripts.
+pub fn cli_with(name: &'static str, args: &[String], build: Build) -> Said {
     let whole = [name.to_string()].into_iter().chain(args.iter().cloned());
     let matches = Cli::command().name(name).bin_name(name).try_get_matches_from(whole);
     let parsed = matches.and_then(|found| Cli::from_arg_matches(&found));
     let done = match parsed {
-        Ok(cli) => run(cli.command),
+        Ok(cli) => run(cli.command, build),
         Err(usage) => {
             let code = u8::try_from(usage.exit_code()).unwrap_or(2);
             return Said { text: usage.render().to_string(), code };
@@ -88,7 +105,7 @@ pub fn cli(name: &'static str, args: &[String]) -> Said {
     }
 }
 
-fn run(command: Command) -> Result<String, Box<dyn Error>> {
+fn run(command: Command, build: Build) -> Result<String, Box<dyn Error>> {
     let mut said = String::new();
     match command {
         Command::Compile { file, data, universe, through, width, out } => {
@@ -103,12 +120,7 @@ fn run(command: Command) -> Result<String, Box<dyn Error>> {
             let symbols = universe.map(|path| read(&path)).transpose()?.map(split);
             let widths = read_widths(&width)?;
             let model = if is_script(&file) {
-                let mut supply = Supply::default();
-                for (name, bytes) in &files {
-                    let data = Data::read(bytes).map_err(|e| format!("data {name:?}: {e}"))?;
-                    supply.data.insert(name.clone(), data.kind());
-                }
-                read_script(&file, &supply)?.build(&files, symbols, through.as_deref(), &widths)?
+                build(Order { file, data: files, universe: symbols, through, widths })?
             } else {
                 let symbols = symbols.ok_or("a recipe needs --universe FILE")?;
                 let through = through.ok_or("a recipe needs --through YYYY-MM-DD")?;
@@ -150,6 +162,17 @@ fn run(command: Command) -> Result<String, Box<dyn Error>> {
 
 fn is_script(file: &Path) -> bool {
     file.extension().is_some_and(|e| e == "strata")
+}
+
+fn build_script(order: Order) -> Result<Model, Box<dyn Error>> {
+    let mut supply = Supply::default();
+    for (name, bytes) in &order.data {
+        let data = Data::read(bytes).map_err(|e| format!("data {name:?}: {e}"))?;
+        supply.data.insert(name.clone(), data.kind());
+    }
+    let script = read_script(&order.file, &supply)?;
+    let through = order.through.as_deref();
+    Ok(script.build(&order.data, order.universe, through, &order.widths)?)
 }
 
 fn read_script(file: &Path, supply: &Supply) -> Result<Checked, Box<dyn Error>> {

@@ -432,7 +432,7 @@ def test_the_examples_of_the_documentation(tmp_path):
     (tmp_path / "parts").mkdir()
     (tmp_path / "parts" / "trends.strata").write_text("trend = 5\n")
     examples = [part.split("```")[0] for part in PAGE.read_text().split("```python\n")[1:]]
-    whole, *others = [e for e in examples if "strata.build" not in e]
+    whole, *others = [e for e in examples if "strata.build" not in e and "\nimport " not in e]
     path = tmp_path / "day.strata"
     path.write_text(whole)
     assert strata.build(path).name == "day-1"

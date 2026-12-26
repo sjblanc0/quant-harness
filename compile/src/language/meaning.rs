@@ -576,6 +576,7 @@ impl<'a> Meaning<'a> {
                 Some(value) => Ok(value),
                 None => fault(wanted.place, format!("{} cannot be used in a script", wanted.name)),
             },
+            Some(Given::Refused(why)) => fault(wanted.place, why.clone()),
             None => fault(wanted.place, format!("{module} has no {}", wanted.name)),
         }
     }
