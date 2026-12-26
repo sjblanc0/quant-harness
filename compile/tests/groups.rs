@@ -2,7 +2,10 @@
 
 use std::collections::BTreeMap;
 
-use strata::{build, Feed, Memory, Model, Outcome};
+use strata::{Feed, Memory, Model, Outcome};
+
+mod common;
+use common::build;
 
 const NAN: f64 = f64::NAN;
 const SYMBOLS: [&str; 5] = ["A", "B", "C", "D", "ETF"];

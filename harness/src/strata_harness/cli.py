@@ -636,7 +636,7 @@ PASS_ON = {
 
 @app.command(**PASS_ON)
 def compile(ctx: typer.Context) -> None:
-    """Compile a script or a recipe, with its trained data, into a .sco file."""
+    """Compile a script, with its trained data, into a .sco file."""
     _compiler("compile", ctx.args)
 
 
@@ -654,7 +654,7 @@ def stubs(ctx: typer.Context) -> None:
 
 @app.command(**PASS_ON)
 def layers(ctx: typer.Context) -> None:
-    """List the layer types that a recipe can use."""
+    """List the functions that make layers."""
     _compiler("layers", ctx.args)
 
 

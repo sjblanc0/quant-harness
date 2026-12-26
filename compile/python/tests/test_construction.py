@@ -1,5 +1,7 @@
 """Portfolio construction, compared with SciPy and with plain calculations on random data."""
 
+import tomllib
+
 import numpy as np
 import pytest
 import strata
@@ -55,7 +57,7 @@ def run(*layers: str, inputs=None) -> dict[str, np.ndarray]:
         all = {{ type = "formula", of = {uses}, value = "{" + ".join(uses)}" }}
         out = {{ type = "weights", of = "all" }}
     """
-    model = strata.build(recipe, universe=SYMBOLS, through="2024-06-28")
+    model = strata.build(tomllib.loads(recipe), universe=SYMBOLS, through="2024-06-28")
     model = strata.from_bytes(model.to_bytes())
     return model.layers({"p": {"r": R}, "t": every})
 

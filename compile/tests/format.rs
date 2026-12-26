@@ -4,7 +4,10 @@ use std::collections::BTreeMap;
 
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use strata::{build, Forest, Model, Transform};
+use strata::{Forest, Model, Transform};
+
+mod common;
+use common::build;
 
 const RECIPE: &str = include_str!("data/day.toml");
 const TREES: &str = include_str!("data/trees.txt");
@@ -114,7 +117,6 @@ fn mistakes_in_a_recipe_are_named() {
 
 #[test]
 fn all_mistakes_are_reported_at_once() {
-    assert!(wrong("fraction = 0.2", "fraction = ").starts_with("recipe, line 23: "));
     let recipe = RECIPE.replace("bars = 5", "bars = 0").replace("fraction = 0.2", "fraction = 9");
     assert_eq!(compile_with(&recipe, TREES).unwrap_err().lines().count(), 2);
 }

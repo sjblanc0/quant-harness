@@ -1,5 +1,6 @@
 """Statistics and regimes, compared with the same calculations in NumPy on random data."""
 
+import tomllib
 from statistics import NormalDist
 
 import numpy as np
@@ -41,7 +42,7 @@ def layer(definition: str, data=None, pipes=PIPES) -> np.ndarray:
         of = ["v", "p.x", "p.y", "p.z", "p.sector", "m.m", "m.n"]
         value = "v + p.x + p.y + p.z + p.sector + m.m + m.n"
     """
-    model = strata.build(recipe, universe=SYMBOLS, through="2024-06-28", data=data)
+    model = strata.build(tomllib.loads(recipe), universe=SYMBOLS, through="2024-06-28", data=data)
     model = strata.from_bytes(model.to_bytes())
     return model.layers(pipes)["v"]
 

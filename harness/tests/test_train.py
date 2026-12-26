@@ -5,6 +5,7 @@ import sys
 import textwrap
 import threading
 import time
+import tomllib
 
 import pandas as pd
 import pytest
@@ -53,7 +54,9 @@ def at(text):
 
 def compiled(root, through="2024-05-31", weight=-1.0, name="m.sco"):
     data = {"score": strata.linear(["r"], [weight])}
-    strata.build(RECIPE, universe=SYMBOLS, through=through, data=data).save(root / name)
+    strata.build(tomllib.loads(RECIPE), universe=SYMBOLS, through=through, data=data).save(
+        root / name
+    )
 
 
 @pytest.fixture

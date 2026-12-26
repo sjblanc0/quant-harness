@@ -2,6 +2,7 @@
 
 import json
 import os
+import tomllib
 
 import numpy as np
 import pandas as pd
@@ -221,7 +222,7 @@ def desk(tmp_path, monkeypatch):
     monkeypatch.setenv("STRATA_HOME", str(tmp_path / "user"))
     root = tmp_path / "desk"
     for name, symbols in (("one", ["A", "B"]), ("two", ["B", "C"])):
-        strata.build(RECIPE, universe=symbols, through="2024-05-31").save(
+        strata.build(tomllib.loads(RECIPE), universe=symbols, through="2024-05-31").save(
             write(root / f"{name}.sco", "")
         )
         write(root / "deployments" / f"{name}.toml", f'model = "{name}.sco"\n')

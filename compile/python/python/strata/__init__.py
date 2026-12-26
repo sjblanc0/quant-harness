@@ -1,6 +1,6 @@
 """Layered trading models as one checked binary file.
 
-``build`` compiles a recipe and whatever its layers were trained to, straight from memory.
+``build`` compiles a script, or a recipe from memory, with what its layers were trained to.
 ``Model.save`` writes the ``.sco`` file that the harness runs.
 """
 
@@ -18,14 +18,12 @@ from ._job import Job, job
 from ._strata import Model, Script, from_bytes, kind_of, load
 from ._strata import build as _build
 from ._strata import cli as _cli
-from ._strata import expand as _expand
 
 __all__ = [
     "Job",
     "Model",
     "build",
     "cli",
-    "expand",
     "from_bytes",
     "job",
     "linear",
@@ -35,7 +33,7 @@ __all__ = [
 
 
 def build(
-    model: Path | str | Mapping,
+    model: Path | str | Mapping[str, Any],
     *,
     universe: Sequence[str] | None = None,
     through: str | None = None,
@@ -45,8 +43,8 @@ def build(
     """Compile a model.
 
     ``model`` is the path of a ``.strata`` script. What the script imports from Python is run, so
-    only compile scripts that you trust. ``model`` can also be a recipe: a dictionary, or TOML
-    text. ``universe`` lists the symbols, and ``through`` is the last day of training data; for a
+    only compile scripts that you trust. ``model`` can also be a recipe, which is a dictionary.
+    ``universe`` lists the symbols, and ``through`` is the last day of training data; for a
     script, they replace what it says. ``data`` holds what the layers were trained to, by name: a
     LightGBM model, a PyTorch module, the result of ``linear`` or ``states``, the text or ONNX bytes
     that such a model was saved as, WebAssembly code, or the path of a file with any of these.
@@ -58,13 +56,15 @@ def build(
     every, some = (None, dict(width)) if isinstance(width, Mapping) else (width, {})
     symbols = None if universe is None else list(universe)
     day = None if through is None else str(through)
-    if isinstance(model, str) and model.endswith(".strata") and "\n" not in model:
-        model = Path(model)
-    if isinstance(model, Path):
-        return _build_script(model, symbols, day, data, every, some)
+    if not isinstance(model, Mapping):
+        if Path(model).suffix != ".strata":
+            raise ValueError(
+                "models are written in files that end in .strata: give the path of one"
+            )
+        return _build_script(Path(model), symbols, day, data, every, some)
     if symbols is None or day is None:
         raise TypeError("a recipe needs universe=[...] and through='YYYY-MM-DD'")
-    text = model if isinstance(model, str) else json.dumps(model)
+    text = json.dumps(model)
     return _build(text, symbols, day, _trained(data, text, len(symbols)), every, some)
 
 
@@ -149,14 +149,9 @@ def _trained(data: Mapping[str, Any], recipe: str, symbols: int) -> dict[str, by
         if _imports.is_network(given):
             from ._torch import export
 
-            given = export(name, given, expand(recipe), symbols)
+            given = export(name, given, json.loads(recipe), symbols)
         trained[name] = _to_bytes(name, given)
     return trained
-
-
-def expand(recipe: str | Mapping) -> dict[str, Any]:
-    """The recipe as a dictionary, with the layers of its blocks in their place."""
-    return json.loads(_expand(recipe if isinstance(recipe, str) else json.dumps(recipe)))
 
 
 def linear(

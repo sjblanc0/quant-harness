@@ -1,6 +1,7 @@
 """The Python side: arrays in, weights out, and errors as exceptions."""
 
 import json
+import tomllib
 from pathlib import Path
 
 import numpy as np
@@ -36,7 +37,7 @@ CLOSE = np.array([[1.0, 1, 1, 1], [1.0, 2, 4, np.nan]])
 
 @pytest.fixture
 def model():
-    return strata.build(RECIPE, universe=["A", "B", "C", "D"], through="2024-06-28")
+    return strata.build(tomllib.loads(RECIPE), universe=["A", "B", "C", "D"], through="2024-06-28")
 
 
 def pipes(close=CLOSE, **more):
@@ -73,7 +74,11 @@ def test_a_file_gives_back_the_same_model(model, tmp_path):
 
 def test_problems_are_exceptions(model, tmp_path):
     with pytest.raises(ValueError, match="no layer type"):
-        strata.build(RECIPE.replace("difference", "diff"), universe=["A"], through="2024-06-28")
+        strata.build(
+            tomllib.loads(RECIPE.replace("difference", "diff")),
+            universe=["A"],
+            through="2024-06-28",
+        )
     with pytest.raises(ValueError, match="should be 2 by 4"):
         model.run(pipes(CLOSE[:, :2]))
     with pytest.raises(ValueError, match="was given no data"):
@@ -93,7 +98,9 @@ def test_trees_from_lightgbm_text():
     data = Path(__file__).parents[2] / "tests" / "data"
     recipe = (data / "day.toml").read_text()
     trees = (data / "trees.txt").read_text()
-    model = strata.build(recipe, universe=["A", "B"], through="2024-06-28", data={"trees": trees})
+    model = strata.build(
+        tomllib.loads(recipe), universe=["A", "B"], through="2024-06-28", data={"trees": trees}
+    )
     rows = np.cumsum(np.ones((40, 2)), axis=0)
     quotes = {"bid": rows, "ask": rows + 0.01}
     weights = model.run({"bars": {"close": rows, "volume": rows}, "quotes": quotes})
@@ -103,7 +110,7 @@ def test_trees_from_lightgbm_text():
 def test_widths_are_chosen_when_compiling():
     def layers(width):
         how = {"universe": ["A", "B", "C", "D"], "through": "2024-06-28", "width": width}
-        built = strata.build(RECIPE, **how)
+        built = strata.build(tomllib.loads(RECIPE), **how)
         return json.loads(built.describe())["recipe"]["layers"], built.layers(pipes())
 
     assert all("width" not in layer for layer in layers(None)[0].values())

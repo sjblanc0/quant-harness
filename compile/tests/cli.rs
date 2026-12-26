@@ -13,9 +13,9 @@ fn compiles_describes_and_explains() {
     let path = |name: &str| folder.join(name).to_str().unwrap().to_string();
     let data = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/");
     std::fs::write(path("symbols"), "AAA BBB CCC").unwrap();
-    let (recipe, trees) = (format!("{data}day.toml"), format!("trees={data}trees.txt"));
+    let (script, trees) = (format!("{data}day.strata"), format!("trees={data}trees.txt"));
     let (symbols, out) = (path("symbols"), path("day.sco"));
-    let mut args = vec!["compile", &recipe, "--data", &trees, "--universe", &symbols];
+    let mut args = vec!["compile", &script, "--data", &trees, "--universe", &symbols];
     args.extend(["--through", "2024-06-28", "--out", &out]);
 
     let said = run(&args);
@@ -29,14 +29,19 @@ fn compiles_describes_and_explains() {
     args.extend(["--width", "r5=32", "--width", "r5=64"]);
     let twice = run(&args);
     assert!(twice.code == 1 && twice.text.contains("given twice"), "{}", twice.text);
-    std::fs::remove_dir_all(&folder).unwrap();
-
     assert!(run(&["layers"]).text.contains("rolling_mean"));
     let missing = run(&["show", "/no/such.sco"]);
     assert!(missing.code == 1 && missing.text.starts_with("error: /no/such.sco"));
-    let script = run(&["show", &recipe]);
-    assert!(script.code == 1 && script.text.contains("run `strata compile` on it first"));
+    let source = run(&["show", &script]);
+    assert!(source.code == 1 && source.text.contains("run `strata compile` on it first"));
+    let toml = run(&["compile", &format!("{data}day.toml")]);
+    assert!(toml.code == 1 && toml.text.contains("end in .strata"), "{}", toml.text);
+    let python = run(&["compile", &script, "--universe", &symbols]);
+    assert!(python.code == 1 && python.text.contains("--data"), "{}", python.text);
+    let checked = run(&["check", &script]);
+    assert!(checked.code == 0 && checked.text.contains("no problems"), "{}", checked.text);
     let usage = run(&["compile"]);
     assert!(usage.code == 2 && usage.text.contains("strata compile"), "{}", usage.text);
     assert_eq!(run(&["--help"]).code, 0);
+    std::fs::remove_dir_all(&folder).unwrap();
 }

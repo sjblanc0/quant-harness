@@ -4,6 +4,7 @@ import json
 import pickle
 import re
 import shutil
+import tomllib
 from pathlib import Path
 
 import pandas as pd
@@ -65,7 +66,7 @@ def publish(root, through="2024-05-31", rule="", universe=SYMBOLS, **changes):
         assert old in recipe
         recipe = recipe.replace(old, new)
     (root / "models" / "m").mkdir(parents=True, exist_ok=True)
-    model = strata.build(recipe, universe=universe, through=through)
+    model = strata.build(tomllib.loads(recipe), universe=universe, through=through)
     model.save(root / "models" / "m" / f"{through}.sco")
 
 
@@ -404,7 +405,7 @@ weights = "book"
 def test_a_daily_model_knows_what_it_holds(tmp_path):
     folder = tmp_path / "models" / "m"
     folder.mkdir(parents=True)
-    model = strata.build(DAILY, universe=SYMBOLS, through="2024-05-31")
+    model = strata.build(tomllib.loads(DAILY), universe=SYMBOLS, through="2024-05-31")
     model.save(folder / "2024-05-31.sco")
     path = tmp_path / "m.toml"
     path.write_text('model = "models/m"\n[data]\nuse = "synthetic"\nfreq = "1D"\n')
@@ -494,7 +495,9 @@ def test_a_model_remembers_across_restarts_and_new_versions(tmp_path):
     folder.mkdir(parents=True)
 
     def save(through):
-        strata.build(REMEMBERS, universe=SYMBOLS, through=through).save(folder / f"{through}.sco")
+        strata.build(tomllib.loads(REMEMBERS), universe=SYMBOLS, through=through).save(
+            folder / f"{through}.sco"
+        )
 
     save("2024-05-31")
     path = tmp_path / "m.toml"
@@ -531,7 +534,7 @@ def test_a_model_remembers_across_restarts_and_new_versions(tmp_path):
 def test_a_decision_that_is_not_carried_out_is_not_remembered(tmp_path):
     folder = tmp_path / "models" / "m"
     folder.mkdir(parents=True)
-    model = strata.build(REMEMBERS, universe=SYMBOLS, through="2024-05-31")
+    model = strata.build(tomllib.loads(REMEMBERS), universe=SYMBOLS, through="2024-05-31")
     model.save(folder / "2024-05-31.sco")
     path = tmp_path / "m.toml"
     limits = "[limits]\nmax_gross = 0.5\n"

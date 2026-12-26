@@ -2,6 +2,7 @@
 
 import json
 import threading
+import tomllib
 import urllib.error
 import urllib.request
 
@@ -63,7 +64,7 @@ w = { type = "weights", of = "w0" }
 
 
 def build(recipe, through="2023-12-29"):
-    return strata.build(recipe, universe=SYMBOLS, through=through)
+    return strata.build(tomllib.loads(recipe), universe=SYMBOLS, through=through)
 
 
 @pytest.fixture

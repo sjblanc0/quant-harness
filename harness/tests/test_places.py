@@ -6,6 +6,7 @@ import re
 import stat
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -67,16 +68,23 @@ def write(path, text):
 def compiled(folder, through="2024-05-31", name="day-1"):
     path = folder / f"{name}-{through}.sco"
     text = RECIPE.replace("day-1", name)
-    strata.build(text, universe=["A", "B"], through=through).save(path)
+    strata.build(tomllib.loads(text), universe=["A", "B"], through=through).save(path)
     return path
 
 
 def test_compile_is_part_of_the_same_command(home):
-    recipe = write(home / "work" / "day.toml", RECIPE)
+    text = (
+        'model(name="day-1", decide="daily at close+5m")\n'
+        'bars = pipe("close", per="symbol", every="1D")\n'
+        "output(weights=weights(rolling_mean(bars.close, 5)))\n"
+    )
+    script = write(home / "work" / "day-1.strata", text)
     symbols = write(home / "work" / "symbols.txt", "A B")
-    how = ("compile", recipe, "--universe", symbols, "--through", "2024-05-31")
+    how = ("compile", script, "--universe", symbols, "--through", "2024-05-31")
     assert "wrote   day-1.sco" in run(*how).output
     assert strata.load("day-1.sco").universe == ["A", "B"]
+    old = run("compile", write(home / "work" / "day.toml", RECIPE), ok=False)
+    assert old.exit_code == 1 and "end in .strata" in old.stderr
     assert "rolling_mean" in run("layers").output
     assert "strata compile" in run("compile", "--help").output
     script = write(
