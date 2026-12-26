@@ -3,19 +3,18 @@
 use std::fmt::Write;
 
 use super::functions::{self, ACCOUNT, CLOCK};
-use super::types::TRAINED;
 use crate::formula::{ANY, FUNCTIONS};
 use crate::layers::{Allows, Gives, Kind, Takes, KINDS};
 
 const HEAD: &str = r#"# The built-in names of Strata scripts, for editors. Made by `strata stubs`; do not edit.
-# Editors only use this for names, help and completion. The compiler checks the types.
+# Editors only use this for names, help and completion. The compiler checks the values.
 
 from collections.abc import Sequence
-from typing import Any, Generic, TypeVar
+from typing import Any, TypeVar
 
 _T = TypeVar("_T")
 
-class _Values(Generic[_T]):
+class _Values:
     def __add__(self, other: Any) -> Any: ...
     def __radd__(self, other: Any) -> Any: ...
     def __sub__(self, other: Any) -> Any: ...
@@ -35,22 +34,22 @@ class _Values(Generic[_T]):
     def __neg__(self) -> Any: ...
     def __pos__(self) -> Any: ...
 
-class Symbols(_Values[_T]):
+class _Symbols(_Values):
     """One value per symbol."""
 
-class Market(_Values[_T]):
+class _Market(_Values):
     """One value for the market."""
 
-class Weights(Symbols[float]):
+class _Weights(_Symbols):
     """A portfolio: what output takes."""
 
-class Risk:
+class _Risk:
     """How the symbols move together, from covariance."""
 
-class Factors:
+class _Factors:
     """How much each symbol moves with each factor."""
 
-class Pipe:
+class _Pipe:
     """An input with several fields."""
     def __getattr__(self, field: str) -> Any: ...
 
@@ -70,7 +69,7 @@ def model(
 ) -> None:
     """Name, schedule, symbols and training date of the model."""
 
-def output(weights: Weights) -> None:
+def output(weights: _Weights) -> None:
     """The target weights of the model."""
 
 def pipe(
@@ -81,10 +80,10 @@ def pipe(
     if_missing: str = ...,
     max_age: str = ...,
     history: str = ...,
-) -> Pipe:
+) -> _Pipe:
     """An input: its fields, per "symbol" or "market", and the length of its bars."""
 
-def group(*symbols: str | Sequence[str]) -> Symbols[bool]:
+def group(*symbols: str | Sequence[str]) -> _Symbols:
     """A set of symbols."""
 
 def previous(x: _T, start: float = ...) -> _T:
@@ -97,18 +96,13 @@ def float32(x: _T) -> _T:
 /// A file for the editor: `__builtins__.pyi`.
 pub fn stubs() -> String {
     let mut out = HEAD.to_string();
-    for (name, kind) in TRAINED {
-        let about = Kind::find(kind).map_or("", |k| k.about);
-        let call = "def __call__(self, *features: Any, **named: Any) -> Any: ...";
-        let _ = writeln!(out, "class {name}:\n    \"\"\"{about}\"\"\"\n    {call}\n");
-    }
     for (class, name, fields) in
         [("_Account", "account", &[&["weight"], ACCOUNT].concat()[..]), ("_Now", "now", CLOCK)]
     {
         let _ = writeln!(out, "class {class}:");
         for field in fields {
-            let kind = if *field == "weight" { "Symbols" } else { "Market" };
-            let _ = writeln!(out, "    {field}: {kind}[float]");
+            let kind = if *field == "weight" { "_Symbols" } else { "_Market" };
+            let _ = writeln!(out, "    {field}: {kind}");
         }
         let _ = writeln!(out, "\n{name}: {class}\n");
     }
@@ -178,9 +172,9 @@ fn layer(kind: &Kind) -> String {
     }
     takes.push("width: int = ...".into());
     let gives = match kind.gives {
-        Gives::Weights => "Weights",
-        Gives::Risk => "Risk",
-        Gives::Factors => "Factors",
+        Gives::Weights => "_Weights",
+        Gives::Risk => "_Risk",
+        Gives::Factors => "_Factors",
         _ => "Any",
     };
     let (name, about) = (functions::called(kind.name), kind.about);

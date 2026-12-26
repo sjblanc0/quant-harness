@@ -56,9 +56,7 @@ This task in `.vscode/tasks.json` shows the problems of the open script in the e
 Only the compiler knows the rules of the language. Pylance and Pyright differ in these cases:
 
 - A name in `previous(x)` that is defined further down is reported as undefined.
-- With type checking turned on, which is not the default in Pylance, a fixed number where a type such as
-  `Market[float]` is declared is reported as an error. Strata accepts it.
-- Mistakes in types are mostly not reported.
+- Values of the wrong [kind](language.md#kinds-of-values) are mostly not reported.
 
 ## Other editors
 
