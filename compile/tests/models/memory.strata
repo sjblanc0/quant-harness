@@ -1,0 +1,30 @@
+"""What is remembered, the account and the clock."""
+
+model(
+    name="memory",
+    decide="daily at close+5m",
+    universe=["AAA", "BBB", "CCC", "DDD", "EEE", "FFF", "BRK.B", "SPY"],
+    through="2024-06-28",
+)
+
+p = pipe("x", per="symbol", every="1D", gaps="keep", if_missing="blank")
+
+
+def smooth(x, share=0.5):
+    level = share * x + (1 - share) * first(previous(level), x)
+    return level, market_mean(level)
+
+
+near, middle = smooth(p.x)
+far, _ = smooth(p.x, share=0.1)
+on = near > 0 if previous(on, start=False) else near > 0.2
+since = 0 if on else first(previous(since), 5) + 1
+slow = near if now.sessions % 2 == 0 or missing(previous(slow)) else previous(slow)
+steady = rolling_mean(previous(middle), 2, min_bars=1)
+peak = max(account.equity, previous(peak, start=0))
+fall = 1 - account.equity / peak + account.cash / account.equity
+date = now.weekday + now.day / 31 + now.month / 12 + now.year / 2000 + now.days / 20000
+clock = date + now.minutes / 1000
+book = weights(sum(near - far, slow, since, steady, fall, clock) / 100)
+made = market_sum(previous(book, start=0) * first(p.x, 0))
+output(weights=weights(book * (1 + made) + account.weight / 10))

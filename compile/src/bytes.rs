@@ -62,3 +62,35 @@ pub fn names(names: &[String]) -> Vec<u8> {
     }
     out
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_come_back() {
+        let given = ["close".to_string(), String::new(), "é".to_string()];
+        let bytes = names(&given);
+        let mut from = Reader(&bytes);
+        assert_eq!(from.names().unwrap(), given);
+        assert_eq!(from.end(), Ok(()));
+        for cut in 0..bytes.len() {
+            assert!(Reader(&bytes[..cut]).names().is_err(), "{cut}");
+        }
+    }
+
+    #[test]
+    fn a_hostile_count_reserves_nothing() {
+        let bytes = u32::MAX.to_le_bytes();
+        assert_eq!(Reader(&bytes).count(1), Err("it is cut off".into()));
+        assert!(Reader(&bytes).list(usize::MAX, f64::from_le_bytes).is_err());
+        assert!(Reader(&[1, 0, 0, 0, 1, 0, 0, 0, 0xff]).names().is_err()); // no text
+    }
+
+    #[test]
+    fn numbers_are_little_endian() {
+        let mut from = Reader(&[1, 0, 2, 0, 9]);
+        assert_eq!(from.list(2, u16::from_le_bytes).unwrap(), [1, 2]);
+        assert_eq!(from.end(), Err("extra bytes at the end".into()));
+    }
+}

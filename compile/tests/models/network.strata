@@ -1,0 +1,15 @@
+"""Networks: one that sees the history of each symbol, and one that sees all symbols."""
+
+model(
+    name="network",
+    decide="daily at close+5m",
+    universe=["AAA", "BBB", "CCC"],
+    through="2024-06-28",
+)
+
+from training import above_mean, moves
+p = pipe("x", "y", per="symbol", every="1D", if_missing="blank")
+
+score = moves(p.x, p.y, history=3)
+relative = above_mean(p.x, symbols="together")
+output(weights=weights((score + relative) / 100))

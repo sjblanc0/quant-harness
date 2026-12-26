@@ -1,0 +1,17 @@
+"""The states of a hidden Markov model, for the market and for each symbol."""
+
+model(
+    name="states",
+    decide="daily at close+5m",
+    universe=["AAA", "BBB", "CCC", "DDD", "EEE", "FFF", "BRK.B", "SPY"],
+    through="2024-06-28",
+)
+
+from training import mood, regime
+m = pipe("x", "y", per="market", every="1D")
+p = pipe("z", per="symbol", every="1D", if_missing="blank")
+
+calm = regime(m.x, m.y, state=0, history=12)
+wild = regime(m.x, m.y, state=1, history=12)
+own = mood(p.z, state=1, history=5)
+output(weights=weights(own * (calm - wild) / 10))

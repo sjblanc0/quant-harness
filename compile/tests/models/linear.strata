@@ -1,0 +1,16 @@
+"""Linear models: a plain one, a scaled probability, and their average."""
+
+model(
+    name="linear",
+    decide="daily at close+5m",
+    universe=["AAA", "BBB", "CCC", "DDD", "EEE", "FFF", "BRK.B", "SPY"],
+    through="2024-06-28",
+)
+
+from training import chance, plain
+p = pipe("x", "y", per="symbol", every="1D", if_missing="blank")
+
+score = plain(p.x, p.y)
+likely = chance(p.x, p.y)
+both = [plain, chance](p.x, p.y)
+output(weights=weights((score + likely + both) / 100))

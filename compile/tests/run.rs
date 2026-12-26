@@ -125,6 +125,44 @@ fn symbols_without_the_newest_bar_sit_out() {
 }
 
 #[test]
+fn an_older_bar_never_takes_the_place_of_the_newest() {
+    let recipe = |fields: &str, layer: &str| {
+        format!(
+            "name = \"t\"\ndecide = \"daily at close\"\noutput.weights = \"w\"\n\
+             [pipes.p]\nfields = [{fields}]\nper = \"symbol\"\nevery = \"1D\"\n\
+             if_missing = \"blank\"\n[layers]\nx = {{ {layer} }}\n\
+             w = {{ type = \"weights\", of = \"x\" }}\n"
+        )
+    };
+    let symbols = || ["AAA", "BBB", "CCC"].map(String::from).to_vec();
+    let nan = f64::NAN;
+    // BBB has a gap in the middle, which is skipped, and CCC has nothing for the newest bar.
+    let rows = [[1.0, 1.0, 1.0], [2.0, 2.0, 2.0], [3.0, nan, 4.0], [6.0, 8.0, nan]];
+    let layer = "type = \"return\", of = \"p.a\", bars = 1";
+    let model = build(&recipe("\"a\"", layer), &BTreeMap::new(), symbols(), "2024-06-28");
+    let model = model.unwrap();
+    // The same however much history there is.
+    for from in 0..2 {
+        let a = rows[from..].concat();
+        let fields = BTreeMap::from([("a".to_string(), &a[..])]);
+        let feed = Feed { rows: 4 - from, fields, session: &[] };
+        let feeds = BTreeMap::from([("p".to_string(), feed)]);
+        let outcome = model.run(&feeds, &Memory::default()).unwrap();
+        assert_eq!(outcome.active, [true; 3]);
+        same(&outcome.layers["x"], &[1.0, 3.0, nan]);
+        same(&outcome.weights, &[1.0, 3.0, 0.0]);
+    }
+    // What did arrive of the newest bar is used.
+    let layer = "type = \"formula\", of = [\"p.a\", \"p.b\"], value = \"first(p.b, p.a)\"";
+    let model = build(&recipe("\"a\", \"b\"", layer), &BTreeMap::new(), symbols(), "2024-06-28");
+    let (a, b) = ([1.0, 2.0, 3.0, 4.0, 5.0, nan], [10.0, 20.0, 30.0, 40.0, nan, nan]);
+    let fields = BTreeMap::from([("a".to_string(), &a[..]), ("b".to_string(), &b[..])]);
+    let feeds = BTreeMap::from([("p".to_string(), Feed { rows: 2, fields, session: &[] })]);
+    let outcome = model.unwrap().run(&feeds, &Memory::default()).unwrap();
+    same(&outcome.layers["x"], &[40.0, 5.0, nan]);
+}
+
+#[test]
 fn too_few_symbols_hold_nothing() {
     let rows = [[1.0, 2.0, 3.0]];
     let weights = |more: &str| {

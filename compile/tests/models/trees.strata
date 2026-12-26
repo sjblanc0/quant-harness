@@ -1,0 +1,16 @@
+"""Trained trees."""
+
+model(
+    name="trees",
+    decide="daily at close+5m",
+    universe=["AAA", "BBB", "CCC", "DDD", "EEE", "FFF", "BRK.B", "SPY"],
+    through="2024-06-28",
+)
+
+from training import other, ranker
+p = pipe("r5", "r30", "wild", per="symbol", every="1D", if_missing="blank")
+q = pipe("volume", "rank5", "spread", per="symbol", every="1D", if_missing="blank")
+
+score = ranker(p.r5, p.r30, p.wild, q.volume, q.rank5, q.spread)
+both = [ranker, other](p.r5, p.r30, p.wild, q.volume, q.rank5, q.spread)
+output(weights=weights(score / 10 + both / 100))

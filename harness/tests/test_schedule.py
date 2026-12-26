@@ -2,6 +2,7 @@ import pandas as pd
 import pytest
 
 from strata_harness import Calendar, daily, intraday, monthly, weekly
+from strata_harness.schedule import Schedule, refit_schedule
 
 CAL = Calendar()
 
@@ -54,3 +55,75 @@ def test_schedules_combine_and_know_what_is_next():
 def test_unreadable_times_say_what_would_work():
     with pytest.raises(ValueError, match="close-10m"):
         local(daily(at="noonish"), "2024-06-03", "2024-06-04")
+
+
+@pytest.mark.parametrize(
+    "at, wanted",
+    [
+        ("open", "09:30"),
+        ("open-30m", "09:00"),
+        ("close", "16:00"),
+        ("close + 1h", "17:00"),
+        (" 9:45 ", "09:45"),
+    ],
+)
+def test_times_of_a_session(at, wanted):
+    found = CAL.resolve(at, pd.Timestamp("2024-06-03"))
+    assert found.tz_convert(CAL.tz).strftime("%H:%M") == wanted
+
+
+@pytest.mark.parametrize("at", ["", "noon", "close*2", "9", "25:99", "close-soon"])
+def test_what_is_no_time(at):
+    with pytest.raises(ValueError):
+        CAL.resolve(at, pd.Timestamp("2024-06-03"))
+
+
+def test_the_session_at_a_time():
+    open_, close = CAL.hours(pd.Timestamp("2024-06-03"))
+    second = pd.Timedelta("1s")
+    assert CAL.closes_at(open_) == CAL.closes_at(close + second) == close
+    assert CAL.closes_at(open_ - second) == CAL.hours(pd.Timestamp("2024-05-31"))[1]
+    assert CAL.closes_before(close) == close and CAL.closes_before(close - second) < open_
+    assert CAL.hours_at(close) == (open_, close)
+    assert CAL.index_of(open_) == CAL.index_of(open_ - second) + 1
+    assert CAL.index_of(open_) == CAL.number(pd.Timestamp("2024-06-03"))
+
+
+def test_a_year_has_as_many_sessions_as_the_market():
+    assert CAL.per_year == 252 and Calendar("24/7").per_year == 365
+
+
+def test_the_start_is_left_out_and_the_end_is_not():
+    close = pd.Timestamp("2024-06-03 20:00", tz="UTC")
+    rule = daily(at="close")
+    assert rule.between(CAL, close, close) == []
+    assert rule.between(CAL, close - pd.Timedelta("1ns"), close) == [close]
+    assert rule.next(CAL, close) == close + pd.Timedelta("1D")
+
+
+def test_a_rare_schedule_is_found_and_an_empty_one_ends():
+    after = pd.Timestamp("2024-01-31 23:00", tz="UTC")
+    assert monthly(at="close").next(CAL, after).strftime("%m-%d") == "02-29"
+    never = Schedule(lambda cal, session: [])
+    assert never.next(CAL, after) is None and never.label == "custom"
+
+
+def test_schedules_that_make_no_sense():
+    for wrong in (lambda: weekly(on="middle"), lambda: intraday("0m"), lambda: intraday("-5m")):
+        with pytest.raises(ValueError):
+            wrong()
+
+
+def test_labels_say_what_a_schedule_does():
+    assert daily(every=5).label == "every 5 sessions at close+5m"
+    assert (weekly() | monthly(on="first")).label == (
+        "weekly on the last session at close+5m | monthly on the first session at close+5m"
+    )
+
+
+@pytest.mark.parametrize(
+    "text", ["", "hourly at close", "every 0 sessions at close", "daily", "daily at noonish"]
+)
+def test_refit_schedules_that_cannot_be_read(text):
+    with pytest.raises(ValueError):
+        refit_schedule(text, CAL)

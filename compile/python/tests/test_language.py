@@ -501,6 +501,31 @@ def in_a_script(example):
     return "\n".join(sum(both, [*head, 'model(name="t", decide="daily at close+5m")']))
 
 
+def built_without_unused(text, end, universe, through):
+    """The model of a script, without the values and fields that nothing uses."""
+    while True:
+        try:
+            return check(text, head="", end=end).build({}, universe, through, None, {})
+        except ValueError as problem:
+            before = text
+            lines, body = text.splitlines(), ast.parse(text).body
+            statements = {node.lineno: node for node in body}
+            for at, name in re.findall(
+                r"^t.strata:(\d+):\d+: (\w+) is never used", str(problem), re.M
+            ):
+                first, node = int(at) - 1, statements.get(int(at))
+                if isinstance(getattr(node, "targets", [None])[0], ast.Tuple):
+                    lines[first] = re.sub(rf"\b{name}\b", "_", lines[first], count=1)
+                else:
+                    last = node.end_lineno if node else first + 1
+                    lines[first:last] = [""] * (last - first)
+            text = "\n".join(lines)
+            for field in re.findall(r'no layer uses its field "(\w+)"', str(problem)):
+                text = re.sub(rf'(pipe\([^)]*?)"{field}",\s*', r"\1", text)
+            if text == before:
+                raise
+
+
 @pytest.mark.parametrize("page", PAGES, ids=lambda page: page.stem)
 def test_the_examples_of_the_documentation(tmp_path, page):
     (tmp_path / "parts").mkdir()
@@ -529,14 +554,12 @@ def test_the_examples_of_the_documentation(tmp_path, page):
         for name in {n.id for n in names if isinstance(n.ctx, ast.Store)} - {"_"}:
             try:
                 end = f"\noutput(weights=weights(bars.close + {name}))\n"
-                script = check(text, head="", end=end)
+                built_without_unused(text, end, how["universe"], how["through"])
             except ValueError as problem:
-                known = "is never used", "is a whole pipe", "is a covariance", "is a set of factor"
+                known = "is a whole pipe", "is a covariance", "is a set of factor"
                 lines = [line for line in str(problem).splitlines() if line.startswith("t.strata")]
                 told = all(any(k in line for k in known) for line in lines)
                 assert told, f"{problem}\n{text}"
-            else:
-                script.build({}, how["universe"], how["through"], None, {})
 
 
 def test_editors_know_every_name():
