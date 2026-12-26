@@ -13,6 +13,7 @@ mod data;
 mod file;
 mod formula;
 mod graph;
+mod language;
 mod layers;
 mod matrix;
 mod memory;
@@ -37,6 +38,8 @@ pub use custom::Custom;
 pub use data::{Data, Linear};
 pub use file::{Model, FORMAT};
 pub use graph::{PipePlan, Plan};
+#[doc(hidden)]
+pub use language::syntax_of;
 pub use memory::Memory;
 pub use network::{Network, Shape};
 pub use recipe::{
