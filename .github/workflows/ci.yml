@@ -3,6 +3,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 concurrency:  # a newer push replaces the checks of an older one
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -13,48 +14,134 @@ env:  # with debug information and parts of older builds, the disk fills up
   CARGO_PROFILE_DEV_DEBUG: 0
   CARGO_PROFILE_TEST_DEBUG: 0
 jobs:
-  strata:
+  lint:
+    name: Lint
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - &uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
+      - name: Python
+        working-directory: harness
+        run: |
+          uv run --only-group lint ruff check --config pyproject.toml . ../examples ../docs
+          uv run --only-group lint ruff format --check --config pyproject.toml . ../examples ../docs ../compile
+      - name: Rust formatting
+        working-directory: compile
+        run: cargo fmt --all --check
+      - name: Workflows
+        run: |
+          uvx --from actionlint-py==1.7.12.25 actionlint
+          uvx zizmor==1.33.1 --offline .github
+
+  strata:
+    name: Compiler
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
     defaults:
       run:
         working-directory: compile
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/cache@v4  # the network engine takes minutes to build
-        with:
+      - *checkout
+      - &cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:  # the network engine takes minutes to build
           path: |
             ~/.cargo/registry
             compile/target
-          key: cargo-${{ github.job }}-${{ matrix.python }}-${{ hashFiles('compile/Cargo.lock') }}
-      - run: cargo fmt --all --check
+          key: cargo-${{ github.job }}-${{ runner.os }}-${{ hashFiles('compile/Cargo.lock') }}
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - run: cargo test --locked
       - run: rustup target add wasm32-unknown-unknown  # for the example of a custom layer
-      - uses: astral-sh/setup-uv@v5
+      - *uv
       - name: Python package, with the libraries that models are trained with
         working-directory: compile/python
         run: |
           uv sync --locked
           uv pip install --torch-backend cpu torch onnx onnxscript lightgbm scipy
           uv run --no-sync pytest -q -W ignore
-  test:
+
+  oldest-rust:
+    name: Oldest supported Rust
     runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - *checkout
+      - *cache
+      - name: Build with the rust-version of Cargo.toml
+        working-directory: compile
+        run: |
+          version=$(sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml)
+          rustup toolchain install "$version" --profile minimal
+          cargo "+$version" check --locked --workspace
+
+  test:
+    name: Harness (${{ matrix.os }}, Python ${{ matrix.python }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
     defaults:
       run:
         working-directory: harness
     strategy:
+      fail-fast: false
       matrix:
-        python: ["3.11", "3.13"]
+        os: [ubuntu-latest]
+        python: ["3.11", "3.12", "3.13"]
+        include:
+          - os: macos-latest
+            python: "3.13"
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/cache@v4  # the network engine takes minutes to build
-        with:
-          path: |
-            ~/.cargo/registry
-            compile/target
-          key: cargo-${{ github.job }}-${{ matrix.python }}-${{ hashFiles('compile/Cargo.lock') }}
-      - uses: astral-sh/setup-uv@v5
-      - run: uv sync --python ${{ matrix.python }}
-      - run: uv run ruff check --config pyproject.toml . ../examples ../docs
-      - run: uv run ruff format --check --config pyproject.toml . ../examples ../docs ../compile
-      - run: uv run pytest -q
+      - *checkout
+      - *cache
+      - *uv
+      - run: uv sync --locked --python ${{ matrix.python }}
+      - run: uv run --no-sync pytest -q
+
+  install:
+    name: Install and quick start (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - *checkout
+      - *uv
+      - name: Install as in the README
+        run: uv tool install ./harness --with ./compile/python
+      - name: Quick start
+        working-directory: ${{ runner.temp }}
+        run: |
+          strata new my-desk
+          cd my-desk
+          strata backtest example --start 2024-01-02
+          strata up -d
+          strata status
+          curl --fail --silent --show-error --retry 10 --retry-all-errors --output /dev/null http://127.0.0.1:8788
+          strata down
+      - name: Compile and install a script
+        working-directory: ${{ runner.temp }}/my-desk
+        run: |
+          strata compile "$GITHUB_WORKSPACE/examples/scripts/trend.strata"
+          strata show trend.sco
+          strata install trend.sco
+
+  # One result for all of the above, which a branch rule can require.
+  passed:
+    name: All checks
+    if: always()
+    needs: [lint, strata, oldest-rust, test, install]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every job has to succeed
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "$RESULTS"
+          for result in $RESULTS; do [ "$result" = success ]; done

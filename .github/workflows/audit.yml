@@ -1,0 +1,32 @@
+name: Audit
+on:
+  schedule:
+    - cron: "17 6 * * 1"  # new problems are found in old versions, so also without a change
+  pull_request:
+    paths: ["**/Cargo.lock", "**/uv.lock", .github/workflows/audit.yml]
+  workflow_dispatch:
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  audit:
+    name: Known vulnerabilities in dependencies
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
+      - name: Python
+        working-directory: harness
+        run: |
+          uv export --quiet --locked --no-emit-project --no-emit-package strata-compile > "$RUNNER_TEMP/requirements.txt"
+          uvx pip-audit==2.10.1 --requirement "$RUNNER_TEMP/requirements.txt" --require-hashes --disable-pip
+      - name: Rust
+        working-directory: compile
+        run: |
+          cargo install --locked --quiet cargo-audit@0.23.0
+          cargo audit

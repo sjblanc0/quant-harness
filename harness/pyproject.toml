@@ -23,7 +23,8 @@ strata = [
 strata = "strata_harness.cli:main"
 
 [dependency-groups]
-dev = ["pytest>=8", "ruff>=0.6", "strata-compile"]
+dev = ["pytest>=8", "strata-compile", { include-group = "lint" }]
+lint = ["ruff>=0.6"]
 
 [tool.uv.sources]
 strata-compile = { path = "../compile/python" }

@@ -41,6 +41,9 @@ uv run pytest
 Tests that need PyTorch or LightGBM are skipped if those packages are not installed. CI runs all of
 them.
 
+CI runs these on Linux and macOS. It also builds with the oldest supported version of Rust, follows the installation and
+quick start of the README, and checks the workflows. Dependencies are checked for known vulnerabilities every week.
+
 Code blocks in several documentation pages are executed by the test suite. Run the tests after
 editing the documentation.
 
