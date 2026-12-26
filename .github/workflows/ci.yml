@@ -8,6 +8,10 @@ concurrency:  # a newer push replaces the checks of an older one
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 permissions:
   contents: read
+env:  # with debug information and parts of older builds, the disk fills up
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
 jobs:
   strata:
     runs-on: ubuntu-latest
@@ -21,8 +25,7 @@ jobs:
           path: |
             ~/.cargo/registry
             compile/target
-          key: rust-${{ github.job }}-${{ matrix.python }}-${{ hashFiles('compile/Cargo.lock') }}
-          restore-keys: rust-${{ github.job }}-${{ matrix.python }}-
+          key: cargo-${{ github.job }}-${{ matrix.python }}-${{ hashFiles('compile/Cargo.lock') }}
       - run: cargo fmt --all --check
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - run: cargo test --locked
@@ -49,8 +52,7 @@ jobs:
           path: |
             ~/.cargo/registry
             compile/target
-          key: rust-${{ github.job }}-${{ matrix.python }}-${{ hashFiles('compile/Cargo.lock') }}
-          restore-keys: rust-${{ github.job }}-${{ matrix.python }}-
+          key: cargo-${{ github.job }}-${{ matrix.python }}-${{ hashFiles('compile/Cargo.lock') }}
       - uses: astral-sh/setup-uv@v5
       - run: uv sync --python ${{ matrix.python }}
       - run: uv run ruff check --config pyproject.toml . ../examples ../docs
