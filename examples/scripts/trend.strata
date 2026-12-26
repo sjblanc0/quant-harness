@@ -16,14 +16,14 @@ liquid = not index and rolling_mean(bars.close * bars.volume, 20) > 1e7
 r1 = change(bars.close, 1)
 
 
-def trend(returns: Symbols[float], days: int) -> Symbols[float]:
+def trend(returns, days):
     """The average return, in units of its own noise."""
     return rolling_mean(returns, days) / rolling_std(returns, days)
 
 
 # Move a third of the way to the new score at each decision, to trade less.
 raw = rank(trend(r1, 21) + trend(r1, 63), among=liquid)
-score: Symbols[float] = raw / 3 + 2 / 3 * first(previous(score), raw)
+score = raw / 3 + 2 / 3 * first(previous(score), raw)
 book = long_short(first(score, 0), 0.3, among=liquid)
 
 # Aim for a volatility of 10% a year, with at most the full book.

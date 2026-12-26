@@ -27,7 +27,6 @@ def script(model: strata.Model) -> str:
     recipe = about["recipe"]
     memory = recipe.get("memory", {})
     trained_names = {data["name"] for data in about["data"]}
-    saved = {what["layer"]: what for what in memory.values()}
 
     def name(text: str, layer: bool = False) -> str:
         if not NAME.fullmatch(text) or iskeyword(text):
@@ -110,9 +109,7 @@ def script(model: strata.Model) -> str:
                 text = text if "width" not in layer else f"float32({text})"
         if kind in ("formula", "fill", "ratio", "difference") and layer.get("width") == 32:
             text = f"float32({text})"
-        per = saved[key]["per"] if key in saved else None
-        note = {"symbol": ": Symbols[float]", "market": ": Market[float]", None: ""}[per]
-        lines.append(f"{name(key, True)}{note} = {text}")
+        lines.append(f"{name(key, True)} = {text}")
     lines.append(f"output(weights={name(recipe['output']['weights'], True)})")
     return "\n".join(lines) + "\n"
 

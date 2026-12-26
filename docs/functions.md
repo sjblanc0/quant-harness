@@ -118,10 +118,10 @@ The `market_` functions give one value for the market, or one per symbol with `b
 
 | Function | Result |
 |---|---|
-| `long_short(x, fraction, min_symbols=)` | `Weights`. Long the top share of symbols and short the bottom. Holds nothing with fewer than `min_symbols` |
-| `capped(x, cap=, total=, min_symbols=, group_cap=, by=)` | `Weights`. Proportional to the input, none above `cap`, which is required. `total` is 1 by default. Below `min_symbols`, the cap becomes an equal share |
-| `weights(x)` | `Weights`. The input, with zero for missing values. Negative values are short positions |
-| `rebalance(new, held, least)` | `Weights`. `new`, or `held` if no weight changes by `least` or more and no position is closed |
+| `long_short(x, fraction, min_symbols=)` | Portfolio. Long the top share of symbols and short the bottom. Holds nothing with fewer than `min_symbols` |
+| `capped(x, cap=, total=, min_symbols=, group_cap=, by=)` | Portfolio. Proportional to the input, none above `cap`, which is required. `total` is 1 by default. Below `min_symbols`, the cap becomes an equal share |
+| `weights(x)` | Portfolio. The input, with zero for missing values. Negative values are short positions |
+| `rebalance(new, held, least)` | Portfolio. `new`, or `held` if no weight changes by `least` or more and no position is closed |
 | `keep_top(score, held, enter, stay, min_enter=, min_stay=)` | Whether to hold each symbol. Symbols enter in the top share `enter`, and stay while in the top share `stay`. `min_enter` and `min_stay` are minimum numbers of symbols, regardless of the share |
 
 All except `rebalance` accept `among`.
@@ -154,9 +154,9 @@ market. All functions accept `among`.
 
 | Function | Result |
 |---|---|
-| `covariance(x, window, min_bars=, decay=, shrink=, unit=)` | `Risk`. Covariance matrix of the returns `x` |
-| `factors(x, window, count=, min_bars=, skip=)` | `Factors`. Loadings on the largest principal components of the standardized returns `x`. `count` is required |
-| `loadings(a, b, ...)` | `Factors`. The values as factor loadings, for example betas and sectors |
+| `covariance(x, window, min_bars=, decay=, shrink=, unit=)` | Covariance matrix of the returns `x` |
+| `factors(x, window, count=, min_bars=, skip=)` | Loadings on the largest principal components of the standardized returns `x`. `count` is required |
+| `loadings(a, b, ...)` | The values as factor loadings, for example betas and sectors |
 
 These results have several values per symbol, so only the arguments named `risk` and `factors` accept them. The
 pipe needs `gaps="keep"`. A symbol with fewer than `min_bars` returns is left out. Other missing returns count
@@ -174,7 +174,7 @@ The dashboard shows the variance of each symbol for a covariance, and the first 
 
 | Function | Result |
 |---|---|
-| `optimize(score, cap, ...)` | `Weights`. See [Optimizer](#optimizer) |
+| `optimize(score, cap, ...)` | Portfolio. See [Optimizer](#optimizer) |
 | `risk_parity(risk, budget=)` | Shares that contribute equal risk, or risk proportional to `budget` |
 | `hierarchical(risk)` | Shares from hierarchical risk parity, dividing along the cluster tree |
 | `clusters(risk, corr, linkage=)` | A cluster number per symbol, by hierarchical clustering |

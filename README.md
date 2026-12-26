@@ -18,7 +18,7 @@ trading and live trading.
 - Collection of all input data, within a configurable storage limit
 - Scheduled retraining on that data by a command of your own, with versions and rollback
 - Exposure, position and drawdown limits, enforced before orders are sent
-- [Strata](docs/language.md), a typed language for models that compiles to a single file, with trained models included
+- [Strata](docs/language.md), a small language for models that compiles to a single file, with trained models included
 - Pluggable data sources, feeds, brokers and trainers
 - A command-line interface and a local web dashboard
 
@@ -124,7 +124,7 @@ bars = pipe("close", per="symbol", every="1D", gaps="keep")
 index = group("SPY")
 
 
-def trend(returns: Symbols[float], fast: int = 20, slow: int = 120) -> Symbols[float]:
+def trend(returns, fast=20, slow=120):
     return rolling_mean(returns, fast) - rolling_mean(returns, slow)
 
 

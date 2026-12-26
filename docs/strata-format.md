@@ -56,7 +56,7 @@ The compiler rejects a model if:
 
 - a name is not defined, or a pipe has no such field
 - a pipe, field, group or value is declared but not used
-- a value has the wrong [type](language.md#types), such as one value for the market where symbols are compared
+- a value is of the wrong [kind](language.md#kinds-of-values), such as one value for the market where symbols are compared
 - a calculation needs more history than its inputs have
 
 All problems are reported at once, with their place in the script. The compiler also derives the execution
