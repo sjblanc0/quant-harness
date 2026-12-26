@@ -23,7 +23,7 @@ changed.
 
 ### `strata check SCRIPT`
 
-Check the syntax and types of a [script](language.md) without compiling it. Trained models are not needed.
+Check a [script](language.md) without compiling it. Trained models are not needed.
 
 ### `strata compile FILE`
 
