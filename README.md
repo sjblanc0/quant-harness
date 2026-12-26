@@ -1,11 +1,11 @@
 # strata-harness
 
-**Write a trading strategy once. Backtest it, paper trade it, and run it live.**
+**A trading harness and compiled strategy format.**
 
 [![CI](https://github.com/sjblanc0/strata-harness/actions/workflows/ci.yml/badge.svg)](https://github.com/sjblanc0/strata-harness/actions/workflows/ci.yml)
 
-strata-harness is a trading harness and a compiled format for strategies. Describe a strategy in a short script, compile
-it into a single file, and let the harness run it on schedule: against history, on paper, or with real money.
+Strategies are written as scripts and compiled into a single file. The harness runs that file on a schedule, in backtests,
+paper trading and live trading.
 
 ```python
 # trend.strata
@@ -36,15 +36,15 @@ strata install trend.sco      # makes it available to the harness
 
 ## Why Strata
 
-- **What you test is what you trade.** Backtests, paper trading and live trading run the same compiled file, on the same
+- **The same file everywhere.** Backtests, paper trading and live trading run the same compiled file, on the same
   schedule.
-- **One file holds the whole strategy.** A `.sco` file contains the inputs, calculations, schedule, symbols and trained
+- **Self-contained.** A `.sco` file contains the inputs, calculations, schedule, symbols and trained
   models. The harness runs it without the project or the libraries that produced it.
-- **Mistakes surface before the market opens.** The compiler checks every value and points to the line and column of each
+- **Checked when compiled.** The compiler checks every value and points to the line and column of each
   problem.
-- **Bring your own models.** Use LightGBM, PyTorch, linear models or WebAssembly in a script, or write the whole strategy
+- **Trained models included.** Use LightGBM, PyTorch, linear models or WebAssembly in a script, or write the whole strategy
   as a Python class.
-- **Limits come first.** Exposure, position and drawdown limits are enforced before an order is sent.
+- **Risk limits.** Exposure, position and drawdown limits are enforced before an order is sent.
 
 ## Dashboard
 
