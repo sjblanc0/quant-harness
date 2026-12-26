@@ -23,7 +23,7 @@ changed.
 
 ### `strata check SCRIPT`
 
-Check the syntax and types of a [script](language.md) without compiling it. Python modules that it imports are
+Check a [script](language.md) without compiling it. Python modules that it imports are
 not run.
 
 ### `strata compile FILE`

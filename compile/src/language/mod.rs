@@ -118,7 +118,7 @@ pub fn words() -> Vec<&'static str> {
 
 /// The type of a layer that can be trained, by its name.
 pub fn trained_kind(name: &str) -> Option<&'static str> {
-    types::TRAINED.iter().map(|(_, kind)| *kind).find(|kind| *kind == name)
+    types::TRAINED.iter().copied().find(|kind| *kind == name)
 }
 
 /// Follow a script. Other scripts are looked up in `folder`.

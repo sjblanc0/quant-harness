@@ -51,14 +51,9 @@ pub fn arithmetic(name: &str) -> Option<usize> {
 
 /// Every name that a script cannot give to something of its own.
 pub fn words() -> Vec<&'static str> {
-    const TYPES: &[&str] = &[
-        "Symbols", "Market", "Weights", "Risk", "Factors", "Pipe", "int", "float", "bool", "str",
-        "tuple",
-    ];
     let mut words: Vec<_> = KINDS.iter().map(|k| called(k.name)).collect();
     words.extend(formula::FUNCTIONS.iter().map(|(name, ..)| *name).filter(|name| *name != "if"));
-    words.extend(super::types::TRAINED.iter().map(|(name, _)| *name));
-    words.extend(SPECIAL.iter().chain(TYPES));
+    words.extend(SPECIAL);
     words.sort_unstable();
     words.dedup();
     words
