@@ -49,6 +49,8 @@ enum Command {
     },
     /// List the layer types a recipe can use.
     Layers,
+    /// Print the built-in names of scripts for editors: save it as __builtins__.pyi.
+    Stubs,
     /// Check a .sco file and describe it.
     Show {
         file: PathBuf,
@@ -147,6 +149,7 @@ fn run(command: Command, build: Build) -> Result<String, Box<dyn Error>> {
                 writeln!(said, "{name:<20}{about}")?;
             }
         }
+        Command::Stubs => said = crate::stubs(),
         Command::Show { file, json } => {
             let bytes = fs::read(&file).map_err(|e| format!("{}: {e}", file.display()))?;
             let model = Model::from_bytes(&bytes)?;

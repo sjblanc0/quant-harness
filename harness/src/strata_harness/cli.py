@@ -647,6 +647,12 @@ def check(ctx: typer.Context) -> None:
 
 
 @app.command(**PASS_ON)
+def stubs(ctx: typer.Context) -> None:
+    """Print the built-in names of scripts, for editors."""
+    _compiler("stubs", ctx.args)
+
+
+@app.command(**PASS_ON)
 def layers(ctx: typer.Context) -> None:
     """List the layer types that a recipe can use."""
     _compiler("layers", ctx.args)

@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 import strata
-from scripts import CannotWrite, script
+from scripts import CannotWrite, check_calls, script, stubs
 
 ONLY_ONCE = ("test_syntax", "test_language", "test_imports")
 
@@ -20,7 +20,7 @@ def pytest_generate_tests(metafunc):
 def written_as(request, monkeypatch, tmp_path_factory):
     if request.param != "script":
         return
-    build = strata.build
+    build, declared = strata.build, stubs()
 
     def translated(recipe, **how):
         model = build(recipe, **how)  # what is wrong with a recipe is a matter for the recipe
@@ -30,6 +30,7 @@ def written_as(request, monkeypatch, tmp_path_factory):
             text = script(model)
         except CannotWrite:
             return model
+        check_calls(text, declared)
         path = tmp_path_factory.mktemp("script") / "model.strata"
         path.write_text(text)
         try:

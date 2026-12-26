@@ -449,7 +449,7 @@ impl<'a> Meaning<'a> {
         if name == "_" {
             return Ok(());
         }
-        if functions::is_built_in(name) || INSTEAD.iter().any(|(known, _)| *known == name) {
+        if functions::is_built_in(name) {
             return fault(place, format!("{name} is a word of Strata: choose another name"));
         }
         if let Some(known) = self.scopes[scope].names.get(name) {

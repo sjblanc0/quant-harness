@@ -52,6 +52,7 @@ pub fn arithmetic(name: &str) -> Option<usize> {
 /// Every name that a script cannot give to something of its own.
 pub fn words() -> Vec<&'static str> {
     let mut words: Vec<_> = KINDS.iter().map(|k| called(k.name)).collect();
+    words.retain(|word| !INSTEAD.iter().any(|(kind, _)| kind == word)); // only in recipes
     words.extend(formula::FUNCTIONS.iter().map(|(name, ..)| *name).filter(|name| *name != "if"));
     words.extend(SPECIAL);
     words.sort_unstable();
@@ -59,9 +60,9 @@ pub fn words() -> Vec<&'static str> {
     words
 }
 
-/// Whether a word has a meaning in a script. Some layer types only have one in a recipe.
+/// Whether a word has a meaning in a script.
 pub fn is_built_in(name: &str) -> bool {
-    words().binary_search(&name).is_ok() && !INSTEAD.iter().any(|(kind, _)| *kind == name)
+    words().binary_search(&name).is_ok()
 }
 
 /// What an input of a layer is called, and whether it has to be given.
