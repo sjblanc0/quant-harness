@@ -7,7 +7,7 @@ import pytest
 import strata
 from scripts import CannotWrite, script
 
-ONLY_ONCE = ("test_syntax", "test_language")
+ONLY_ONCE = ("test_syntax", "test_language", "test_imports")
 
 
 def pytest_generate_tests(metafunc):

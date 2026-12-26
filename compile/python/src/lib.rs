@@ -180,7 +180,8 @@ struct Script(strata_core::Checked);
 #[pymethods]
 impl Script {
     /// `modules` has what the Python modules it imports define, by module and name: the type of a
-    /// layer for a trained model, a list of them, or other values as JSON after an "=".
+    /// layer for a trained model, a list of them, other values as JSON after an "=", or what is
+    /// wrong with it after an "!".
     #[new]
     #[pyo3(signature = (file, text, folder, data, modules))]
     fn new(
@@ -207,6 +208,7 @@ impl Script {
                         let value = value.map_err(|e| PyValueError::new_err(e.to_string()))?;
                         strata_core::Given::Fixed(value)
                     }
+                    [one] if one.starts_with('!') => strata_core::Given::Refused(one[1..].into()),
                     [one] => strata_core::Given::Trained(kind(one)?),
                     several => strata_core::Given::Several(
                         several.iter().map(|k| kind(k)).collect::<PyResult<_>>()?,
@@ -274,10 +276,26 @@ fn kind_of(data: &[u8]) -> PyResult<&'static str> {
     strata_core::Data::read(data).map(|d| d.kind()).map_err(PyValueError::new_err)
 }
 
-/// Run `strata compile` or another command of the compiler: what it said, and its exit code.
+/// Run a command of the compiler: what it said, and its exit code. `build` compiles a script, and
+/// gives the bytes of the model, or text that says what is wrong.
 #[pyfunction]
-fn cli(args: Vec<String>) -> (String, u8) {
-    let said = strata_core::cli("strata", &args);
+fn cli(args: Vec<String>, build: Bound<PyAny>) -> (String, u8) {
+    let run = |order: strata_core::Order| -> PyResult<Result<strata_core::Model, String>> {
+        let widths = order.widths;
+        let data: BTreeMap<String, std::borrow::Cow<[u8]>> = order
+            .data
+            .iter()
+            .map(|(name, bytes)| (name.clone(), bytes.as_slice().into()))
+            .collect();
+        let given = (order.file, data, order.universe, order.through, widths.all, widths.layers);
+        let done = build.call1(given)?;
+        if let Ok(problem) = done.extract::<String>() {
+            return Ok(Err(problem));
+        }
+        let model = strata_core::Model::from_bytes(done.extract::<&[u8]>()?);
+        Ok(model.map_err(|problems| problems.to_string()))
+    };
+    let said = strata_core::cli_with("strata", &args, &|order| Ok(run(order)??));
     (said.text, said.code)
 }
 

@@ -218,10 +218,7 @@ given with `=`, which expressions need. Settings of the model, such as `history=
 also given by name. `history`, `symbols`, `state` and `width` are therefore not available as names of features
 where the model has such a setting.
 
-`[first_model, second_model](near, far)` averages several models of the same type. An imported list of models
-does the same.
-
-Supply the model when compiling:
+The model comes from an [import](#python-modules), or is supplied when compiling, which replaces the import:
 
 ```sh
 strata compile day-1.strata --data ranker=ranker.txt
@@ -231,7 +228,8 @@ strata compile day-1.strata --data ranker=ranker.txt
 strata.build(Path("day-1.strata"), data={"ranker": booster})
 ```
 
-See [Trained data](strata-format.md#trained-data) for the accepted files.
+`[first_model, second_model](near, far)` averages several models of the same type. An imported list of models
+does the same.
 
 ## Imports
 
@@ -240,14 +238,57 @@ from training import ranker
 from parts.trends import trend as rise
 ```
 
-| File | Can provide |
-|---|---|
-| `parts/trends.strata`, in the folder of the script | Functions, groups, pipes and fixed numbers |
-| `training`, if there is no `training.strata` | Trained models, which are supplied when compiling |
+| Source | Read by | Can provide |
+|---|---|---|
+| `parts/trends.strata`, in the folder of the script | The compiler | Functions, groups, pipes and fixed numbers |
+| `training.py`, in the folder of the script, or an installed package | Python, once, while compiling | Trained models, numbers, text, dates, and lists of these |
 
-A script that is imported has no `model` and no `output`. It can import others, but not in a circle.
 `import x` and `import *` are not available. It is an error if both `training.strata` and `training.py`
 exist.
+
+### Other scripts
+
+A script that is imported has no `model` and no `output`. It can import others, but not in a circle.
+
+### Python modules
+
+A module is ordinary Python and can use any library:
+
+```python
+# training.py
+from pathlib import Path
+
+import lightgbm as lgb
+
+symbols = ["AAA", "BBB", "CCC", "DDD"]
+through = "2024-06-28"
+ranker = lgb.Booster(model_file=Path(__file__).with_name("ranker.txt"))
+```
+
+| Value in Python | In the script |
+|---|---|
+| LightGBM model | A tree model |
+| PyTorch module | A network |
+| `strata.linear(...)`, `strata.states(...)` | A linear model, or a hidden Markov model |
+| `Path` of a saved model or of a [custom layer](strata-format.md#custom-layers) | The model in the file |
+| List of trained models of one type | Their average |
+| Number, `True` or `False`, text or date, also from NumPy and pandas | A fixed value. Dates become text |
+| List, tuple or array of these | A list, such as for `universe` or `group` |
+
+- The values are stored in the `.sco` file. The harness needs neither the module nor its libraries.
+- A Python function cannot be imported, because it would have to run at every decision. Write it as a
+  function of a script, or as a [custom layer](strata-format.md#custom-layers).
+- The module runs each time the script is compiled. If training takes long, save its result and load it in the
+  module.
+- The script is checked first, so that a mistake is found before a training starts.
+  `strata check` does not run the module.
+- Compiling a script runs the code it imports. Only compile scripts that you trust. Installing and running a
+  `.sco` file does not run Python code.
+
+`strata compile` uses the Python environment of the harness. If the module needs libraries of another
+environment, install the [`strata` package](compiling-models.md#install-the-compiler) there and run
+`python -m strata compile day-1.strata`, or call `strata.build`. The stand-alone compiler `stratac` does not run
+Python, and needs `--data` for every trained model.
 
 ## Differences from Python
 

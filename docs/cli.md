@@ -23,18 +23,22 @@ changed.
 
 ### `strata check SCRIPT`
 
-Check a [script](language.md) without compiling it. Trained models are not needed.
+Check a [script](language.md) without compiling it. Python modules that it imports are
+not run.
 
 ### `strata compile FILE`
 
 Compile a [script](language.md) or a [recipe](strata-format.md#recipes) into a `.sco` file. A script can
-contain its symbols and training date, and then needs no options except `--data` for trained models.
+contain its symbols and training date, and import its trained models. Then no options are needed.
+[Python modules](language.md#python-modules) that it imports are run.
+
+Without the harness, use `python -m strata compile FILE`.
 
 | Option | Description |
 |---|---|
 | `--universe FILE` | Text file of symbols, separated by whitespace. Required for a recipe |
 | `--through DATE` | Last day of training data, as `YYYY-MM-DD`. Required for a recipe |
-| `--data NAME=FILE` | [Trained data](strata-format.md#trained-data) for a layer. Repeatable |
+| `--data NAME=FILE` | [Trained data](strata-format.md#trained-data) for a layer. Replaces an import of the same name. Repeatable |
 | `--width [LAYER=]BITS` | [Numeric width](strata-format.md#numeric-width), 32 or 64. Repeatable |
 | `-o`, `--out FILE` | Output file. Default: the model name with the extension `.sco` |
 

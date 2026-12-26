@@ -54,6 +54,27 @@ job.save(
 )
 ```
 
+If the model is a [script](language.md), the training can be in the module that it imports, which uses
+`strata.job()` in the same way. The command then only compiles the script:
+
+```python
+# train.py
+from pathlib import Path
+
+import strata
+
+strata.job().save(strata.build(Path("day-1.strata")))
+```
+
+```python
+# training.py, imported by day-1.strata: from training import ranker, symbols, through
+import strata
+
+job = strata.job()
+symbols, through = job.symbols, job.through
+ranker = fit(job.read("bars"))  # your code
+```
+
 ### Settings
 
 | Key in `[refit]` | Default | Description |

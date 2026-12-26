@@ -33,7 +33,7 @@ use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use serde_json::Value;
 
-pub use cli::{cli, summary, Said};
+pub use cli::{cli, cli_with, summary, Order, Said};
 pub use custom::Custom;
 pub use data::{Data, Linear};
 pub use file::{Model, FORMAT};
