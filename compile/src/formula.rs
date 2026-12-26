@@ -58,10 +58,10 @@ pub enum Op {
 }
 
 /// Any number of inputs.
-const ANY: usize = usize::MAX;
+pub(crate) const ANY: usize = usize::MAX;
 
 /// Name, number of inputs.
-const FUNCTIONS: &[(&str, usize, Op)] = &[
+pub(crate) const FUNCTIONS: &[(&str, usize, Op)] = &[
     ("abs", 1, Op::Abs),
     ("exp", 1, Op::Exp),
     ("log", 1, Op::Log),
@@ -110,6 +110,25 @@ impl Formula {
             Formula::Number(_) => false,
             Formula::Input(i) => *i == input,
             Formula::Call(_, parts) => parts.iter().any(|p| p.uses(input)),
+        }
+    }
+
+    /// Whether the result can be missing, given which inputs can. Arithmetic that has no result,
+    /// such as the root of a negative number, is not foreseen.
+    pub fn can_be_missing(&self, input: &dyn Fn(usize) -> bool) -> bool {
+        let (op, parts) = match self {
+            Formula::Number(n) => return n.is_nan(),
+            Formula::Input(i) => return input(*i),
+            Formula::Call(op, parts) => (op, parts),
+        };
+        let mut can = parts.iter().map(|p| p.can_be_missing(input));
+        match op {
+            Op::Less | Op::LessOrEqual | Op::More | Op::MoreOrEqual | Op::Equal | Op::Unequal => {
+                false
+            }
+            Op::Missing | Op::Count => false,
+            Op::First | Op::Mean | Op::Sum => can.all(|missing| missing),
+            _ => can.any(|missing| missing),
         }
     }
 

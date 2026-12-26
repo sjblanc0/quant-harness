@@ -21,17 +21,22 @@ changed.
 
 ## Models
 
-### `strata compile RECIPE`
+### `strata check SCRIPT`
 
-Compile a [recipe](strata-format.md#recipes) into a `.sco` file.
+Check the syntax and types of a [script](language.md) without compiling it. Trained models are not needed.
+
+### `strata compile FILE`
+
+Compile a [script](language.md) or a [recipe](strata-format.md#recipes) into a `.sco` file. A script can
+contain its symbols and training date, and then needs no options except `--data` for trained models.
 
 | Option | Description |
 |---|---|
-| `--universe FILE` | Text file of symbols, separated by whitespace. Required |
-| `--through DATE` | Last day of training data, as `YYYY-MM-DD`. Required |
+| `--universe FILE` | Text file of symbols, separated by whitespace. Required for a recipe |
+| `--through DATE` | Last day of training data, as `YYYY-MM-DD`. Required for a recipe |
 | `--data NAME=FILE` | [Trained data](strata-format.md#trained-data) for a layer. Repeatable |
 | `--width [LAYER=]BITS` | [Numeric width](strata-format.md#numeric-width), 32 or 64. Repeatable |
-| `-o`, `--out FILE` | Output file. Default: the recipe name with the extension `.sco` |
+| `-o`, `--out FILE` | Output file. Default: the model name with the extension `.sco` |
 
 ### `strata layers`
 

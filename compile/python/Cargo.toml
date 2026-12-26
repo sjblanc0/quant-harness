@@ -16,3 +16,4 @@ doctest = false
 numpy = "0.30"
 pyo3 = { version = "0.30", features = ["abi3-py311"] }
 strata-core = { package = "strata-compile", path = ".." }
+serde_json = "1"

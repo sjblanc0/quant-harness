@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
 
-use crate::{Group, IfMissing, Model, Per, Widths};
+use crate::{Checked, Data, Group, IfMissing, Model, Per, Script, Supply, Widths};
 
 /// Compile layered trading models, and look inside them.
 #[derive(Parser)]
@@ -20,26 +20,32 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Check a recipe and write it, with its trained data, as one .sco file.
+    /// Compile a script, or a recipe in TOML, with its trained data into one .sco file.
     Compile {
-        recipe: PathBuf,
+        /// NAME.strata, or NAME.toml.
+        file: PathBuf,
         /// What a layer was trained to: LightGBM text, a linear model as JSON, or an ONNX network.
         /// Repeat for more.
         #[arg(long, value_name = "NAME=FILE")]
         data: Vec<String>,
-        /// Text file of the symbols it trades.
+        /// Text file of the symbols it trades, instead of those in the script.
         #[arg(long)]
-        universe: PathBuf,
-        /// Last day of data it was trained on, YYYY-MM-DD.
+        universe: Option<PathBuf>,
+        /// Last day of data it was trained on, YYYY-MM-DD, instead of the one in the script.
         #[arg(long)]
-        through: String,
+        through: Option<String>,
         /// Round results to 32 bits: of every layer (32), or of one (NAME=32). Repeat for more.
         /// Without it they keep what the recipe says, or 64.
         #[arg(long, value_name = "[LAYER=]BITS")]
         width: Vec<String>,
-        /// Where to write it; NAME.sco here by default, with the recipe's name.
+        /// Where to write it; NAME.sco here by default, with the name of the model.
         #[arg(short, long)]
         out: Option<PathBuf>,
+    },
+    /// Check a script without compiling it.
+    Check {
+        /// NAME.strata
+        file: PathBuf,
     },
     /// List the layer types a recipe can use.
     Layers,
@@ -74,7 +80,9 @@ pub fn cli(name: &'static str, args: &[String]) -> Said {
         Ok(text) => Said { text, code: 0 },
         Err(problem) => {
             let lines = problem.to_string();
-            let text = lines.lines().map(|line| format!("error: {line}\n")).collect();
+            // A line of a script goes with the problem above it.
+            let mark = |line: &str| if line.starts_with(' ') { "" } else { "error: " };
+            let text = lines.lines().map(|line| format!("{}{line}\n", mark(line))).collect();
             Said { text, code: 1 }
         }
     }
@@ -83,7 +91,7 @@ pub fn cli(name: &'static str, args: &[String]) -> Said {
 fn run(command: Command) -> Result<String, Box<dyn Error>> {
     let mut said = String::new();
     match command {
-        Command::Compile { recipe, data, universe, through, width, out } => {
+        Command::Compile { file, data, universe, through, width, out } => {
             let mut files = BTreeMap::new();
             for pair in data {
                 let (name, path) = pair.split_once('=').ok_or("--data takes NAME=FILE")?;
@@ -91,10 +99,21 @@ fn run(command: Command) -> Result<String, Box<dyn Error>> {
                     return Err(format!("--data {name} is given twice").into());
                 }
             }
-            let symbols = read(&universe)?.split_whitespace().map(String::from).collect();
+            let split = |text: String| text.split_whitespace().map(String::from).collect();
+            let symbols = universe.map(|path| read(&path)).transpose()?.map(split);
             let widths = read_widths(&width)?;
-            let recipe = read(&recipe)?;
-            let model = crate::build_with(&recipe, &files, symbols, &through, &widths)?;
+            let model = if is_script(&file) {
+                let mut supply = Supply::default();
+                for (name, bytes) in &files {
+                    let data = Data::read(bytes).map_err(|e| format!("data {name:?}: {e}"))?;
+                    supply.data.insert(name.clone(), data.kind());
+                }
+                read_script(&file, &supply)?.build(&files, symbols, through.as_deref(), &widths)?
+            } else {
+                let symbols = symbols.ok_or("a recipe needs --universe FILE")?;
+                let through = through.ok_or("a recipe needs --through YYYY-MM-DD")?;
+                crate::build_with(&read(&file)?, &files, symbols, &through, &widths)?
+            };
             let name = &model.recipe().name;
             let out = match out {
                 Some(out) => out,
@@ -104,6 +123,12 @@ fn run(command: Command) -> Result<String, Box<dyn Error>> {
             crate::write(&out, &model.to_bytes())?;
             said = summary(&model);
             writeln!(said, "wrote   {}", out.display())?;
+        }
+        Command::Check { file } => {
+            if !is_script(&file) {
+                return Err(format!("{}: only scripts can be checked", file.display()).into());
+            }
+            said = about(&file, &read_script(&file, &Supply::default())?);
         }
         Command::Layers => {
             for (name, about) in crate::layer_types() {
@@ -121,6 +146,31 @@ fn run(command: Command) -> Result<String, Box<dyn Error>> {
         }
     }
     Ok(said)
+}
+
+fn is_script(file: &Path) -> bool {
+    file.extension().is_some_and(|e| e == "strata")
+}
+
+fn read_script(file: &Path, supply: &Supply) -> Result<Checked, Box<dyn Error>> {
+    let script = Script { file: file.display().to_string(), text: read(file)? };
+    Ok(crate::check(script, file.parent().unwrap_or(Path::new("")), supply)?)
+}
+
+/// What checking a script found.
+fn about(file: &Path, script: &Checked) -> String {
+    let count = script.recipe["layers"].as_object().map_or(0, |l| l.len());
+    let layers = if count == 1 { "layer" } else { "layers" };
+    let mut said = format!("{}: no problems found in {count} {layers}\n", file.display());
+    for name in &script.unused {
+        said.push_str(&format!("{name} is never called, so only its syntax was checked\n"));
+    }
+    if script.waits {
+        let modules: Vec<_> = script.python.keys().map(String::as_str).collect();
+        let modules = modules.join(", ");
+        said.push_str(&format!("what comes from {modules} is checked when compiling\n"));
+    }
+    said
 }
 
 fn read_widths(given: &[String]) -> Result<Widths, String> {

@@ -24,6 +24,7 @@
 |---|---|
 | [Configuration](configuration.md) | File locations, deployment files and `config.toml` |
 | [Command line](cli.md) | `strata` commands and options |
+| [Strata language](language.md) | Scripts, types, functions and imports |
 | [Strata format](strata-format.md) | Recipes, pipes, layers and the file format |
 
 ## Concepts

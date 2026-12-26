@@ -40,7 +40,8 @@ recipe = {
 ```
 
 The layers must reproduce the features used in training. See [Layer types](strata-format.md#layer-types)
-for the available layers. Recipes can also be written in TOML.
+for the available layers. Recipes can also be written in TOML, and models in the
+[Strata language](language.md).
 
 ## Build the model
 
@@ -85,7 +86,7 @@ To average several models, list them all in the recipe: `"data": ["a", "b"]`.
 strata compile day-1.toml --data model=model.json --universe symbols.txt --through 2024-05-31
 ```
 
-See [`strata compile`](cli.md#strata-compile-recipe) for all options.
+See [`strata compile`](cli.md#strata-compile-file) for all options.
 
 ## Verify the model
 
