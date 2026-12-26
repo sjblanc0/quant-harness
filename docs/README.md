@@ -25,7 +25,7 @@
 |---|---|
 | [Configuration](configuration.md) | File locations, deployment files and `config.toml` |
 | [Command line](cli.md) | `strata` commands and options |
-| [Strata language](language.md) | Scripts, pipes, types, memory and imports |
+| [Strata language](language.md) | Scripts, pipes, values, memory and imports |
 | [Functions](functions.md) | All built-in functions of the Strata language |
 | [Strata format](strata-format.md) | Trained data, the Python API and the compiled file |
 

@@ -10,17 +10,21 @@ use serde_json::{json, Map, Value as Json};
 
 use super::functions::{self, ACCOUNT, CLOCK, INSTEAD, SPECIAL};
 use super::syntax::{Argument, Does, Expr, Function, Imported, Statement, What};
-use super::types::{self, Type};
+use super::types::Type;
 use super::{syntax, Fault, Given, Place, Script, Supply};
 use crate::formula::{Formula, ANY};
 use crate::layers::{Gives, Kind, Takes, Wants};
 use crate::recipe::Per;
+
+mod infer;
 
 /// Larger formulas are divided into several layers.
 const LARGE: usize = 60;
 const DEEP: usize = 20;
 /// The most layers of a script, so that functions that call functions cannot fill the memory.
 const MOST_LAYERS: usize = 10_000;
+/// And the most uses of its functions, which can be without layers.
+const MOST_USES: usize = 10_000;
 
 type Is<T> = Result<T, Fault>;
 
@@ -176,8 +180,11 @@ struct Scope {
     names: BTreeMap<String, Known>,
     /// Goes before the names of its layers.
     prefix: String,
-    /// Names that are defined further down, with their types if they say.
-    later: BTreeMap<String, (Place, Option<Type>)>,
+    /// Names that are defined further down.
+    later: BTreeMap<String, Place>,
+    /// The lines that define them, and what they will be once that was needed.
+    lines: Vec<Statement>,
+    shapes: Option<infer::Shapes>,
     /// Names in `previous`, which are used even if they are defined later.
     recalled: BTreeSet<String>,
     inside: bool,
@@ -211,6 +218,11 @@ pub struct Meaning<'a> {
     /// Whether there is an output, even if it depends on Python that was not run.
     ended: bool,
     calls: Vec<String>,
+    uses: usize,
+    /// Prefixes of scopes that are taken.
+    prefixes: BTreeSet<String>,
+    /// The last number that was tried after a name, so that a search does not start over.
+    numbers: BTreeMap<String, usize>,
     /// Trained data that is used, and where each comes from.
     pub data: BTreeMap<String, Option<(String, String, usize)>>,
     pub faults: Vec<(usize, Fault)>,
@@ -243,14 +255,14 @@ impl Value {
     fn kind(&self) -> String {
         match self {
             Value::Flow(flow) => flow.kind.to_string(),
-            Value::Whole(_) => "int".into(),
-            Value::Number(_) => "float".into(),
-            Value::Truth(_) => "bool".into(),
-            Value::Text(_) => "str".into(),
+            Value::Whole(_) => "a fixed whole number".into(),
+            Value::Number(_) => "a fixed number".into(),
+            Value::Truth(_) => "a fixed condition".into(),
+            Value::Text(_) => "text".into(),
             Value::None => "None".into(),
             Value::List(_) => "a list".into(),
             Value::Pipe(_) => "a whole pipe".into(),
-            Value::Trained(_, kind) => Type::Trained(kind).to_string(),
+            Value::Trained(..) => "a trained model".into(),
             Value::Several(_) => "several values".into(),
             Value::Function(..) => "a function".into(),
             Value::Later | Value::Broken => "unknown".into(),
@@ -310,6 +322,9 @@ impl<'a> Meaning<'a> {
             output: None,
             ended: false,
             calls: vec![],
+            uses: 0,
+            prefixes: BTreeSet::new(),
+            numbers: BTreeMap::new(),
             data: BTreeMap::new(),
             faults: vec![],
             python: BTreeMap::new(),
@@ -388,44 +403,14 @@ impl<'a> Meaning<'a> {
     }
 
     fn look_ahead(&mut self, scope: usize, statements: &[Statement]) {
+        let scope = &mut self.scopes[scope];
+        scope.lines = statements.to_vec();
         for statement in statements {
-            let Does::Assign { targets, kind, value } = &statement.does else { continue };
-            let single = kind.as_ref().and_then(|k| types::read(k, false).ok());
-            let several = match &value.what {
-                What::Call(of, _) => match &of.what {
-                    What::Name(function) => self.promises(scope, statements, function),
-                    _ => None,
-                },
-                _ => None,
-            };
-            for (i, (name, place)) in targets.iter().enumerate() {
-                let kind = match &several {
-                    Some(Type::Several(types)) if targets.len() > 1 => types.get(i).cloned(),
-                    Some(Type::Several(_)) => None,
-                    Some(kind) if targets.len() == 1 => single.clone().or(Some(kind.clone())),
-                    _ => single.clone(),
-                };
-                self.scopes[scope].later.entry(name.clone()).or_insert((*place, kind));
+            let Does::Assign { targets, .. } = &statement.does else { continue };
+            for (name, place) in targets {
+                scope.later.entry(name.clone()).or_insert(*place);
             }
         }
-    }
-
-    /// What a function says that it gives.
-    fn promises(&self, scope: usize, statements: &[Statement], name: &str) -> Option<Type> {
-        if let Some(kind) = functions::layer(name) {
-            return (kind.gives == Gives::Weights).then_some(Type::Weights);
-        }
-        let here = statements.iter().find_map(|s| match &s.does {
-            Does::Define(function) if function.name == name => Some(&function.gives),
-            _ => None,
-        });
-        let known = || match self.find(scope, name) {
-            Some((_, Known { value: Value::Function(_, function), .. })) => {
-                types::read(&function.gives, true).ok()
-            }
-            _ => None,
-        };
-        here.map_or_else(known, |gives| types::read(gives, true).ok())
     }
 
     fn follow(&mut self, scope: usize, statement: &Statement) {
@@ -440,8 +425,8 @@ impl<'a> Meaning<'a> {
                 }
                 done
             }
-            Does::Assign { targets, kind, value } => {
-                let done = self.assign(scope, targets, kind.as_ref(), value);
+            Does::Assign { targets, value } => {
+                let done = self.assign(scope, targets, value);
                 if done.is_err() {
                     targets.iter().for_each(|(name, place)| self.broken(scope, name, *place));
                 }
@@ -479,13 +464,11 @@ impl<'a> Meaning<'a> {
 
     fn define(&mut self, scope: usize, function: &Function, place: Place) -> Is<()> {
         for parameter in &function.takes {
-            types::read(&parameter.kind, false)?;
             if functions::is_built_in(&parameter.name) {
                 let why = format!("{} is a word of Strata: choose another name", parameter.name);
                 return fault(parameter.place, why);
             }
         }
-        types::read(&function.gives, true)?;
         let script = self.scopes[scope].script;
         self.name(scope, &function.name, place, Value::Function(script, Rc::new(function.clone())))
     }
@@ -695,21 +678,14 @@ impl<'a> Meaning<'a> {
         Ok(())
     }
 
-    fn assign(
-        &mut self,
-        scope: usize,
-        targets: &[(String, Place)],
-        kind: Option<&Expr>,
-        value: &Expr,
-    ) -> Is<()> {
+    fn assign(&mut self, scope: usize, targets: &[(String, Place)], value: &Expr) -> Is<()> {
         let from = self.layers.len();
-        let kind = kind.map(|k| types::read(k, false)).transpose()?;
         let prefix = self.scopes[scope].prefix.clone();
         let full =
             |name: &str| if prefix.is_empty() { name.into() } else { format!("{prefix}.{name}") };
         let found = self.value(scope, value, &full(&targets[0].0))?;
         if let [(name, place)] = targets {
-            return self.bind(scope, (name, *place), &full(name), found, kind, value, from);
+            return self.bind(scope, (name, *place), &full(name), found, value, from);
         }
         let parts = match found {
             Value::Several(parts) if parts.len() == targets.len() => parts,
@@ -724,7 +700,7 @@ impl<'a> Meaning<'a> {
             }
         };
         for ((name, place), part) in targets.iter().zip(parts) {
-            self.bind(scope, (name, *place), &full(name), part, None, value, from)?;
+            self.bind(scope, (name, *place), &full(name), part, value, from)?;
         }
         Ok(())
     }
@@ -736,14 +712,9 @@ impl<'a> Meaning<'a> {
         (name, place): (&str, Place),
         full: &str,
         value: Value,
-        kind: Option<Type>,
         expr: &Expr,
         from: usize,
     ) -> Is<()> {
-        let value = match kind {
-            Some(kind) => self.fit(value, &kind, &|| said(expr), expr.place)?,
-            None => value,
-        };
         let value = match value {
             Value::Several(parts) => {
                 let why = format!("this gives {} values: give each a name", parts.len());
@@ -802,8 +773,12 @@ impl<'a> Meaning<'a> {
                     continue;
                 }
             };
-            if per_of(&flow.kind) != per_of(&per) {
-                let why = format!("{of} is {}, but was said to be {per}", flow.kind);
+            if per_of(&flow.kind) != per_of(&per) || (truth_of(&per) && !truth_of(&flow.kind)) {
+                let why = format!(
+                    "{of} is {}, which previous({of}) on line {} could not know: move what {of} \
+                     needs, such as imports, above that line",
+                    flow.kind, at.1.line
+                );
                 self.note(script, Fault::new(place, why));
                 continue;
             }
@@ -823,13 +798,7 @@ impl<'a> Meaning<'a> {
 
     /// A name that no other layer has.
     fn unique(&mut self, wanted: &str) -> String {
-        let mut name = wanted.to_string();
-        let mut count = 1;
-        while !self.names.insert(name.clone()) {
-            count += 1;
-            name = format!("{wanted}_{count}");
-        }
-        name
+        free(&mut self.names, &mut self.numbers, wanted)
     }
 
     fn add(&mut self, draft: Draft) -> Is<usize> {
@@ -899,7 +868,7 @@ impl<'a> Meaning<'a> {
             }
             _ => {}
         }
-        if let Some((defined, _)) = self.scopes[scope].later.get(name) {
+        if let Some(defined) = self.scopes[scope].later.get(name) {
             let line = defined.line;
             return fault(
                 place,
@@ -962,7 +931,6 @@ impl<'a> Meaning<'a> {
                 Ok(Value::Several(parts?))
             }
             What::Field(of, field) => self.field(scope, of, field, place),
-            What::Index(..) => fault(place, "a type cannot be used as a value"),
             What::Call(of, arguments) => self.call(scope, of, arguments, name),
             What::One(sign, of) => {
                 let value = self.piece(scope, of, name)?;
@@ -1174,56 +1142,6 @@ impl<'a> Meaning<'a> {
             });
         }
         Ok(Value::Flow(Flow { tree: Tree::Call(sign, trees), kind: values(per, truth) }))
-    }
-
-    /// A value where a type is written: checked, and seen as that type from there on.
-    fn fit(&self, value: Value, kind: &Type, what: &dyn Fn() -> String, place: Place) -> Is<Value> {
-        let wrong = |hint: &str| {
-            let what = what();
-            fault(
-                place,
-                format!("{what} is {}, not {kind}{}", value.kind(), hint.replace("{}", &what)),
-            )
-        };
-        match (&value, kind) {
-            (Value::Broken | Value::Later, _) => {}
-            (Value::Flow(flow), kind) if flow.kind == *kind => {}
-            (Value::Flow(flow), Type::Values { per, truth }) => {
-                let (own, own_truth) = match &flow.kind {
-                    Type::Values { per, truth } => (*per, *truth),
-                    Type::Weights => (Per::Symbol, false),
-                    _ => return wrong(""),
-                };
-                if *truth && !own_truth {
-                    return wrong(": did you mean {} > 0?");
-                }
-                if own != *per {
-                    return wrong(match own {
-                        Per::Symbol => ": use a function such as market_mean(...)",
-                        Per::Market => "",
-                    });
-                }
-                let kind = values(*per, *truth);
-                return Ok(Value::Flow(Flow { tree: flow.tree.clone(), kind }));
-            }
-            (Value::Flow(_), Type::Weights) => {
-                return wrong(": use weights({}), or build a portfolio")
-            }
-            (Value::Flow(_), Type::Whole | Type::Number | Type::Truth | Type::Text) => {
-                return wrong(", which is fixed when compiling");
-            }
-            // The same for every symbol and bar.
-            (Value::Whole(_) | Value::Number(_), Type::Values { truth: false, .. }) => {}
-            (Value::Truth(_), Type::Values { .. } | Type::Truth) => {}
-            (Value::Whole(n), Type::Number) => return Ok(Value::Number(*n as f64)),
-            (Value::Whole(_), Type::Whole)
-            | (Value::Number(_), Type::Number)
-            | (Value::Text(_), Type::Text)
-            | (Value::Pipe(_), Type::Pipe) => {}
-            (Value::Trained(_, own), Type::Trained(kind)) if own == kind => {}
-            _ => return wrong(""),
-        }
-        Ok(value)
     }
 
     fn call(&mut self, scope: usize, of: &Expr, arguments: &[Argument], name: &str) -> Is<Value> {
@@ -1460,6 +1378,7 @@ impl<'a> Meaning<'a> {
         let outer = self.scopes[scope].script;
         let outer = self.scopes.iter().position(|s| s.script == outer && !s.inside);
         let home = if here { scope } else { outer.unwrap_or(scope) };
+        let defined_later = self.scopes[home].later.contains_key(of);
         let kind = match self.scopes[home].names.get_mut(of) {
             Some(known) => {
                 known.used = true;
@@ -1475,21 +1394,18 @@ impl<'a> Meaning<'a> {
                     }
                 }
             }
-            None => match self.scopes[home].later.get(of) {
-                Some((_, Some(kind))) => kind.clone(),
-                Some((defined, None)) => {
-                    let why = format!(
-                        "say what {of} is where it is defined, on line {}: {of}: Symbols[float] = \
-                         ..., or Market[float]",
-                        defined.line
-                    );
-                    return fault(first.value.place, why);
+            None if defined_later => {
+                if self.scopes[home].shapes.is_none() {
+                    let shapes = self.infer(home, &self.scopes[home].lines);
+                    self.scopes[home].shapes = Some(shapes);
                 }
-                None => {
-                    let similar = self.similar(scope, of);
-                    return fault(first.value.place, format!("{of} is not defined{similar}"));
-                }
-            },
+                let shapes = self.scopes[home].shapes.as_ref().expect("just made");
+                shapes.get(of).map_or(values(Per::Market, false), infer::Shape::kind)
+            }
+            None => {
+                let similar = self.similar(scope, of);
+                return fault(first.value.place, format!("{of} is not defined{similar}"));
+            }
         };
         let kind = match kind {
             Type::Values { per, truth } => values(per, truth),
@@ -1534,6 +1450,13 @@ impl<'a> Meaning<'a> {
         if self.calls.contains(&key) {
             return fault(place, format!("{called} cannot use itself"));
         }
+        self.uses += 1;
+        if self.uses > MOST_USES {
+            if self.uses == MOST_USES + 1 {
+                return fault(place, format!("this uses functions more than {MOST_USES} times"));
+            }
+            return Ok(Value::Broken); // said once
+        }
         let takes: Vec<&str> = function.takes.iter().map(|p| p.name.as_str()).collect();
         let mut given: Vec<Option<&Argument>> = vec![None; takes.len()];
         for (i, argument) in arguments.iter().enumerate() {
@@ -1559,28 +1482,28 @@ impl<'a> Meaning<'a> {
         }
 
         let prefix = if name.is_empty() { called.clone() } else { name.to_string() };
-        let taken = |p: &str| self.scopes.iter().any(|s| s.inside && s.prefix == p);
-        let prefix = (1..)
-            .map(|n| if n == 1 { prefix.clone() } else { format!("{prefix}_{n}") })
-            .find(|p| !taken(p))
-            .expect("endless");
+        let prefix = free(&mut self.prefixes, &mut self.numbers, &prefix);
         let outer = self.scopes.iter().position(|s| s.script == script && !s.inside);
         let outer = outer.expect("a function is in a script");
         let mut names = BTreeMap::new();
         for (parameter, argument) in function.takes.iter().zip(given) {
-            let kind = types::read(&parameter.kind, false)?;
             let inner = format!("{prefix}.{}", parameter.name);
             let value = match (argument, &parameter.default) {
                 (Some(argument), _) => {
                     let value = self.value(scope, &argument.value, &inner)?;
-                    let what =
-                        || format!("{} of {called}: {}", parameter.name, said(&argument.value));
-                    self.fit(value, &kind, &what, argument.value.place)?
+                    let why = match &value {
+                        Value::None => "None is not a value; a missing one is nan".into(),
+                        Value::Several(_) | Value::Function(..) => {
+                            format!("{} cannot be {}", parameter.name, value.kind())
+                        }
+                        _ => String::new(),
+                    };
+                    if !why.is_empty() {
+                        return fault(argument.value.place, why);
+                    }
+                    value
                 }
-                (None, Some(default)) => {
-                    let value = self.value(outer, default, &inner)?;
-                    self.fit(value, &kind, &|| said(default), default.place)?
-                }
+                (None, Some(default)) => self.value(outer, default, &inner)?,
                 (None, None) => {
                     return fault(place, format!("{called} needs {}", parameter.name));
                 }
@@ -1616,7 +1539,8 @@ impl<'a> Meaning<'a> {
         for statement in &function.body {
             self.follow(inner, statement);
         }
-        let result = self.result(inner, function, name, &prefix);
+        let whole = if name.is_empty() { &prefix } else { name };
+        let result = self.value(inner, &function.result, whole);
         self.finish(inner);
         self.bound.retain(|layer| *layer < first); // the caller has names for the results
         self.calls.pop();
@@ -1629,41 +1553,6 @@ impl<'a> Meaning<'a> {
                 self.note(script, fault);
                 Ok(Value::Broken)
             }
-        }
-    }
-
-    fn result(&mut self, inner: usize, function: &Function, name: &str, prefix: &str) -> Is<Value> {
-        let gives = types::read(&function.gives, true)?;
-        let result = &function.result;
-        let name = if name.is_empty() { prefix } else { name };
-        let value = self.value(inner, result, name)?;
-        match (gives, value) {
-            (_, value @ (Value::Broken | Value::Later)) => Ok(value),
-            (Type::Several(kinds), Value::Several(values)) if kinds.len() == values.len() => {
-                let What::Tuple(exprs) = &result.what else {
-                    return fault(result.place, "list the values after return");
-                };
-                let mut fitted = vec![];
-                for ((value, kind), expr) in values.into_iter().zip(&kinds).zip(exprs) {
-                    fitted.push(self.fit(value, kind, &|| said(expr), expr.place)?);
-                }
-                Ok(Value::Several(fitted))
-            }
-            (Type::Several(kinds), value) => {
-                let count = if let Value::Several(v) = &value { v.len() } else { 1 };
-                let why =
-                    format!("{} says it gives {} values, not {count}", function.name, kinds.len());
-                fault(result.place, why)
-            }
-            (kind, Value::Several(values)) => {
-                let why = format!(
-                    "{} says it gives {kind}, not {} values: write -> tuple[...]",
-                    function.name,
-                    values.len()
-                );
-                fault(result.place, why)
-            }
-            (kind, value) => self.fit(value, &kind, &|| said(result), result.place),
         }
     }
 
@@ -1862,12 +1751,15 @@ impl<'a> Meaning<'a> {
                     (Per::Market, false)
                 }
                 (_, Some(Wants::Risk)) => {
-                    let why = format!("{what} needs Risk, from covariance(...), not {}", flow.kind);
+                    let why = format!(
+                        "{what} needs a covariance matrix, from covariance(...), not {}",
+                        flow.kind
+                    );
                     return fault(expr.place, why);
                 }
                 (_, Some(Wants::Factors)) => {
                     let why = format!(
-                        "{what} needs Factors, from factors(...) or loadings(...), not {}",
+                        "{what} needs factor loadings, from factors(...) or loadings(...), not {}",
                         flow.kind
                     );
                     return fault(expr.place, why);
@@ -1924,7 +1816,7 @@ impl<'a> Meaning<'a> {
                 Type::Values { per: Per::Symbol, truth: true } => {}
                 Type::Values { per: Per::Symbol, .. } if !truth => {}
                 other => {
-                    let wanted = if truth { "Symbols[bool]" } else { "Symbols[float]" };
+                    let wanted = values(Per::Symbol, truth);
                     let hint = match other {
                         Type::Values { per: Per::Symbol, .. } if shown != "this" => {
                             format!(": did you mean {shown} > 0?")
@@ -1970,9 +1862,7 @@ impl<'a> Meaning<'a> {
             Gives::Market if !grouped => values(Per::Market, false),
             _ => {
                 let per = if per_symbol || kind.across_symbols { Per::Symbol } else { Per::Market };
-                let truth = kind.name == "keep_top"
-                    || (matches!(kind.name, "lag" | "rolling_max" | "rolling_min")
-                        && truths == [true]);
+                let truth = gives_truth(kind, truths == [true]);
                 values(per, truth)
             }
         };
@@ -2229,6 +2119,30 @@ fn per_of(kind: &Type) -> Per {
     }
 }
 
+/// Takes `wanted`, or the first of `wanted_2`, `wanted_3` and so on that is free.
+fn free(taken: &mut BTreeSet<String>, tried: &mut BTreeMap<String, usize>, wanted: &str) -> String {
+    if taken.insert(wanted.into()) {
+        return wanted.into();
+    }
+    let count = tried.entry(wanted.into()).or_insert(1);
+    loop {
+        *count += 1;
+        let name = format!("{wanted}_{count}");
+        if taken.insert(name.clone()) {
+            return name;
+        }
+    }
+}
+
+fn truth_of(kind: &Type) -> bool {
+    matches!(kind, Type::Values { truth: true, .. })
+}
+
+/// Whether a layer gives conditions, if its input has them or not.
+fn gives_truth(kind: &Kind, truth: bool) -> bool {
+    kind.name == "keep_top" || (matches!(kind.name, "lag" | "rolling_max" | "rolling_min") && truth)
+}
+
 /// Works out fixed numbers when compiling, by the rules that formulas have.
 fn fixed(sign: &'static str, parts: &[Value], truth: bool, place: Place) -> Is<Value> {
     if sign == "if" {
@@ -2289,7 +2203,7 @@ fn each_name(expr: &Expr, tell: &mut dyn FnMut(&str)) {
         What::Name(name) => tell(name),
         What::List(parts) | What::Tuple(parts) => parts.iter().for_each(|p| each_name(p, tell)),
         What::Field(of, _) | What::One(_, of) => each_name(of, tell),
-        What::Index(a, b) | What::Two(_, a, b) => {
+        What::Two(_, a, b) => {
             each_name(a, tell);
             each_name(b, tell);
         }
