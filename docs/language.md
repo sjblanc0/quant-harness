@@ -57,28 +57,94 @@ Everything that Strata provides is built in and its names cannot be reused.
 | `decide` | yes | Decision schedule, such as `"every 30m from open+6m to close-10m"` or `"daily at close+5m"` |
 | `flat_from` | no | Time from which the model holds no positions for the rest of the session |
 | `universe` | when compiling | List of the symbols it trades |
-| `through` | when compiling | Last day of training data, `"YYYY-MM-DD"` |
+| `through` | when compiling | Last day of training data, `"YYYY-MM-DD"`. Backtests use the model from the next day on. If nothing is trained, use the last day of the data it was designed with |
 
 `universe` and `through` can also be given when compiling, which replaces those in the script.
 
 ## Pipes
 
+A pipe declares an input of the model. The [deployment](deploying-models.md#connecting-feeds) connects it to a
+feed.
+
 ```python
 bars = pipe("close", "volume", per="symbol", every="1D", gaps="keep")
-vix = pipe("level", per="market", every="1D")
+quotes = pipe("bid", "ask", per="symbol", every="1D", if_missing="skip_symbol")
+fundamentals = pipe(
+    "book_value", per="symbol", every="irregular", max_age="200D", if_missing="blank"
+)
 ```
 
-The fields come first. `per` and `every` are required. `gaps`, `if_missing`, `max_age` and `history` are
-optional and described under [Pipes](strata-format.md#pipes) in the format reference. A field is used as
-`bars.close`. With `per="symbol"` it has a value for each symbol, and with `per="market"` one value.
+The names of the fields come first. A field is used as `bars.close`.
+
+| Argument | Default | Description |
+|---|---|---|
+| `per` | required | `"symbol"`, or `"market"` for one series shared by all symbols |
+| `every` | required | Bar length, or `"irregular"` |
+| `if_missing` | `"wait"` | Behavior when data is missing. See [Missing data](deploying-models.md#missing-data) |
+| `max_age` | none | Irregular pipes: maximum age of the latest value, measured from the time it describes |
+| `history` | see [Reports](#reports) | Irregular pipes: how far back to look for earlier values |
+| `gaps` | | `"keep"` retains rows with missing values. See [Gaps](#gaps) |
+
+Pipes can have different bar lengths. A model sees the latest value of each pipe that was known at the time of
+the decision.
+
+### Reports
+
+The bars of an irregular pipe are the values it received, such as quarterly reports. Functions look back over
+them as over any other bars:
+
+```python
+reports = pipe(
+    "revenue",
+    "time",
+    per="symbol",
+    every="irregular",
+    max_age="200D",
+    history="1500D",
+    if_missing="blank",
+)
+revenue_ttm = rolling_sum(reports.revenue, 4)
+revenue_growth = change(reports.revenue, 4)
+report_age = now.days - reports.time
+```
+
+- Only values known at the time of the decision count. A correction replaces the value with the same `time`.
+- `max_age` applies to the latest value. If that is too old, the symbol has no values.
+- `history` limits how far back earlier values are requested from the feed. The default is 730 days, or 120 days
+  for each value needed if that is longer.
+- Every irregular feed provides the fields `time` and `known_at`, as days since January 1, 1970. The
+  clock has the same unit in `now.days`.
+
+To combine reports with prices, compute the statistics of the reports first. A value that uses both, such as a
+ratio of earnings to price, has no history.
+
+### Gaps
+
+By default, a row counts as a bar of a symbol only if all of its fields have values. A lookback of five bars
+therefore skips missing days.
+
+With `gaps="keep"`, every row counts for every symbol, and values can be missing. This is required for rolling
+computations over cross-sectional results, such as the volatility of a market average.
+
+Pipes that have the same bar length and `gaps="keep"` share their bars. A function can look back over them
+together, for example to compute the beta of each stock to an index from another feed.
+
+### Account and clock
 
 These inputs are filled by the harness and need no pipe:
 
-| Name | Description |
-|---|---|
-| `account.weight` | Current weight of each symbol |
-| `account.equity`, `account.cash` | Value and cash of the account |
-| `now.sessions`, `now.month`, `now.weekday`, ... | The clock. See [Built-in pipes](strata-format.md#built-in-pipes) |
+| Name | Type | Description |
+|---|---|---|
+| `account.weight` | `Symbols[float]` | Current weight, zero for symbols that are not held |
+| `account.equity`, `account.cash` | `Market[float]` | Account values in dollars |
+| `now.sessions` | `Market[float]` | Number of the current session, counted from a fixed date |
+| `now.minutes` | `Market[float]` | Minutes since that session opened |
+| `now.weekday` | `Market[float]` | 0 for Monday to 6 for Sunday |
+| `now.day`, `now.month`, `now.year` | `Market[float]` | Date at the exchange |
+| `now.days` | `Market[float]` | Days since January 1, 1970 in UTC, with a fraction for the time of day |
+
+The current session is the one in progress, or the most recent one if the market is closed. `now.sessions` uses
+the same count as `decide="every 5 sessions at close+5m"`.
 
 ## Types
 
@@ -87,7 +153,7 @@ These inputs are filled by the harness and need no pipe:
 | `Symbols[float]`, `Symbols[bool]` | One value per symbol |
 | `Market[float]`, `Market[bool]` | One value for the market |
 | `Weights` | A portfolio. The only type that `output` accepts |
-| `Risk`, `Factors` | Results of [risk models](strata-format.md#risk-models), for the functions that use them |
+| `Risk`, `Factors` | Results of [risk models](functions.md#risk-models), for the functions that use them |
 | `Trees`, `Linear`, `Network`, `States`, `Custom` | Trained models |
 | `Pipe` | A whole pipe, for functions such as `spread_bps` |
 | `int`, `float`, `bool`, `str` | Settings, which are fixed when compiling |
@@ -113,55 +179,62 @@ day-1.strata:18:52: among needs Symbols[bool], but volume is Symbols[float]: did
 
 | Syntax | Description |
 |---|---|
-| `+ - * / % **` | Arithmetic |
+| `+ - * / % **` | Arithmetic. `x % y` is never negative, unlike in Python when `y` is negative |
 | `< <= > >= == !=` | Comparisons, also chained: `0 < x <= 1` |
-| `and`, `or`, `not` | Conditions, for each symbol |
-| `a if condition else b` | A choice, for each symbol |
-| `abs exp log log1p sqrt sign floor ceil round tanh` | Functions of one value |
-| `min(...)`, `max(...)`, `clip(x, low, high)` | The lowest, the highest, and a value within limits |
-| `first(...)` | The first value that is not missing |
-| `mean(...)`, `sum(...)`, `count(...)` | Of the values that are not missing |
-| `missing(x)`, `nan` | Whether a value is missing, and a missing value |
+| `and`, `or`, `not` | Conditions |
+| `a if condition else b` | A choice |
+| `rank(r1, among=liquid)` | A call. See [Functions reference](functions.md) for all functions |
+
+Expressions are evaluated for each symbol and bar. Those of fixed numbers are calculated when compiling:
+`rolling_mean(r1, 6 * 20)`.
+
+### Missing values
 
 Missing values stay missing in arithmetic, also in a choice whose condition is missing. Comparisons with a
-missing value are false. Use `first(x, 0)` to replace them, for example before `long_short`, which does not
-accept them.
-
-`x % y` is never negative, unlike in Python when `y` is negative.
-
-Expressions of fixed numbers are calculated when compiling: `rolling_mean(r1, 6 * 20)`.
-
-## Layer functions
-
-Each [layer type](strata-format.md#layer-types) is a function with the same name. The inputs come first. A
-required setting can follow them, and the others are given by name:
+missing value are false.
 
 ```python
-rolling_mean(r1, 20)
-rolling_std(r1, 20, min_bars=10)
-rank(r1, among=liquid, by=sector)
-long_short(score, fraction=0.1)
+filled = first(r1, 0)
+known = not missing(r1)
+average = mean(near, far, score) if count(near, far, score) >= 2 else nan
 ```
 
-| Layer type | In a script |
-|---|---|
-| `return` | `change(x, bars)`, since `return` is a word of Python |
-| `ratio`, `difference`, `formula` | Arithmetic: `a / b`, `a - b` |
-| `fill` | `first(x, 0)` |
-| `trees`, `linear`, `network`, `states`, `custom` | [Trained models](#trained-models) are called by their name |
-
-`among` is a condition that selects symbols, and `by` groups them by a value. Both are accepted where the
-layer type has them. `width=32` stores a result as a 32-bit number, and `float32(...)` does so for
-arithmetic. See [Numeric width](strata-format.md#numeric-width).
+`first` gives the first value that is not missing. `mean`, `sum` and `count` ignore missing values. Functions that
+build a portfolio, such as `long_short`, do not accept values that can be missing; use `first(x, 0)`.
 
 ## Groups
+
+A group is a fixed set of symbols. It is a `Symbols[bool]`: true for its members.
 
 ```python
 hedges = group("SPY", "IWM")
 stocks = not hedges
+liquid = stocks and bars.close * bars.volume > 1e7
+strength = rank(r1, among=stocks, by=sector)
+book = long_short(first(strength, 0), 0.1, among=liquid)
 ```
 
-A group is a `Symbols[bool]`: true for its symbols. It can be used in any condition and as `among`.
+By default, functions that compare symbols or build a portfolio use every symbol that has data. Two arguments
+change that:
+
+| Argument | Effect | Accepted by |
+|---|---|---|
+| `among` | Uses only the symbols for which the condition is true | [Cross-sectional](functions.md#cross-sectional) and [portfolio](functions.md#portfolio) functions, except `rebalance` |
+| `by` | Treats symbols with the same value as separate groups | Cross-sectional functions |
+
+Symbols that are left out have a missing value in cross-sectional results and a weight of zero in portfolios.
+A symbol whose value in `by` is missing is left out too. With `by`, a statistic such as `market_mean` gives each
+symbol the value of its own group.
+
+A statistic over a group with one member gives that symbol's value to all others:
+
+```python
+spy = group("SPY")
+index = market_sum(bars.close, among=spy)
+trend = rolling_mean(index, 200)
+```
+
+Looking back over such a value requires a pipe with [`gaps="keep"`](#gaps).
 
 ## Functions
 
@@ -201,9 +274,56 @@ level: Symbols[float] = 0.1 * r1 + 0.9 * first(previous(level), r1)
 Each decision counts as one bar: `rolling_std(previous(x), 21)` looks back over the last 21 decisions. A
 value that combines `previous(x)` with a pipe has no history, so `rolling_std` does not accept it.
 
-`x` must be a name. Remembered values belong to that name: renaming it, or a function call that contains it,
-starts from the beginning after the new version is installed. See [Memory](strata-format.md#memory) for how the
-harness keeps them.
+`x` must be a name. The harness stores its value with the deployment. It survives restarts and carries over to
+new versions of the model, matched by name and symbol. After renaming `x`, or a function call that contains it,
+it starts from the beginning. A decision that is skipped, rejected or halted leaves the memory unchanged.
+
+### Common patterns
+
+```python
+# Update every five sessions
+slow: Symbols[float] = near if now.sessions % 5 == 0 or missing(previous(slow)) else previous(slow)
+
+# Smooth over time
+smooth: Symbols[float] = 0.2 * near + 0.8 * first(previous(smooth), near)
+
+# Ignore small changes
+used: Symbols[float] = near if abs(near - first(previous(used), 9)) > 0.05 else previous(used)
+
+# Different thresholds to enter and exit
+on: Symbols[bool] = score > 0.4 if previous(on, start=False) else score > 0.6
+
+# Decisions since an event
+since: Symbols[float] = 0 if on else previous(since) + 1
+
+# Largest equity so far
+peak: Market[float] = max(account.equity, previous(peak, start=0))
+fall = 1 - account.equity / peak
+```
+
+> [!IMPORTANT]
+> Remember returns, not prices. Price history is adjusted after a split or dividend, so a remembered price can
+> differ from the same day's price in later data.
+
+### Several strategies in one model
+
+A model can hold several books and combine them into one set of weights. Positions that offset each other are
+netted before anything is traded. Each book can keep a record of its own returns:
+
+```python
+def strategy(x: Symbols[float]) -> tuple[Weights, Market[float]]:
+    book: Weights = long_short(first(x, 0), 0.1)
+    made: Market[float] = market_sum(previous(book, start=0) * r1)
+    return book, rolling_std(previous(made), 63, min_bars=20)
+
+
+book_a, risk_a = strategy(near)
+book_b, risk_b = strategy(far)
+combined = (book_a / risk_a + book_b / risk_b) / (1 / risk_a + 1 / risk_b)
+target = weights(combined)
+```
+
+`r1` must cover the time between two decisions, here one day.
 
 ## Trained models
 
@@ -227,6 +347,17 @@ strata compile day-1.strata --data ranker=ranker.txt
 ```python
 strata.build(Path("day-1.strata"), data={"ranker": booster})
 ```
+
+| Trained with | Type | Settings |
+|---|---|---|
+| LightGBM | `Trees` | |
+| PyTorch, or any ONNX file | `Network` | `history`, `symbols` |
+| `strata.linear(...)` | `Linear` | |
+| `strata.states(...)` | `States` | `state`, `history` |
+| A [custom layer](functions.md#custom-layers) | `Custom` | `history` |
+
+See [Trained data](strata-format.md#trained-data) for the accepted files, and
+[Compiling models](compiling-models.md#pytorch-networks) for PyTorch.
 
 `[first_model, second_model](near, far)` averages several models of the same type. An imported list of models
 does the same.
@@ -270,14 +401,14 @@ ranker = lgb.Booster(model_file=Path(__file__).with_name("ranker.txt"))
 | LightGBM model | `Trees` |
 | PyTorch module | `Network` |
 | `strata.linear(...)`, `strata.states(...)` | `Linear`, `States` |
-| `Path` of a saved model or of a [custom layer](strata-format.md#custom-layers) | The type of its content |
+| `Path` of a saved model or of a [custom layer](functions.md#custom-layers) | The type of its content |
 | List of trained models of one type | Their average |
 | `int`, `float`, `bool`, `str`, date, also from NumPy and pandas | A fixed value. Dates become text |
 | List, tuple or array of these | A list, such as for `universe` or `group` |
 
 - The values are stored in the `.sco` file. The harness needs neither the module nor its libraries.
 - A Python function cannot be imported, because it would have to run at every decision. Write it as a
-  function of a script, or as a [custom layer](strata-format.md#custom-layers).
+  function of a script, or as a [custom layer](functions.md#custom-layers).
 - The module runs each time the script is compiled. If training takes long, save its result and load it in the
   module.
 - The syntax and types of the script are checked first, so that a mistake is found before a training starts.
@@ -290,9 +421,30 @@ environment, install the [`strata` package](compiling-models.md#install-the-comp
 `python -m strata compile day-1.strata`, or call `strata.build`. The stand-alone compiler `stratac` does not run
 Python, and needs `--data` for every trained model.
 
+## Numeric width
+
+Values are computed in 64-bit floating point. Every function accepts `width=32`, which rounds its result to 32 bits,
+for example to match ranks computed from 32-bit data. `float32(...)` does the same for arithmetic:
+
+```python
+narrow = rank(r1, width=32)
+ratio = float32(near / far)
+```
+
+The width can also be chosen when compiling, for all layers without a width of their own or for some:
+
+```sh
+strata compile day-1.strata --width 32
+strata compile day-1.strata --width narrow=32
+```
+
+```python
+strata.build(Path("day-1.strata"), width={"narrow": 32})
+```
+
 ## Differences from Python
 
 These are not available: loops, `if` statements, classes, `lambda`, comprehensions, `try`, `with`,
 decorators, f-strings, dictionaries, indexing, and assigning a name twice. The compiler names the line and
-suggests an alternative. To generate many similar layers, build a [recipe](strata-format.md#recipes) as a
-dictionary in Python.
+suggests an alternative. To generate many similar layers, generate the script, or build
+a [recipe](strata-format.md#recipes) as a dictionary in Python.

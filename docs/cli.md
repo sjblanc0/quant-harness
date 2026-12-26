@@ -28,18 +28,18 @@ not run.
 
 ### `strata compile FILE`
 
-Compile a [script](language.md) or a [recipe](strata-format.md#recipes) into a `.sco` file. A script can
-contain its symbols and training date, and import its trained models. Then no options are needed.
+Compile a [script](language.md) into a `.sco` file. A script can contain its symbols and training date, and
+import its trained models. Then no options are needed.
 [Python modules](language.md#python-modules) that it imports are run.
 
 Without the harness, use `python -m strata compile FILE`.
 
 | Option | Description |
 |---|---|
-| `--universe FILE` | Text file of symbols, separated by whitespace. Required for a recipe |
-| `--through DATE` | Last day of training data, as `YYYY-MM-DD`. Required for a recipe |
+| `--universe FILE` | Text file of symbols, separated by whitespace. Replaces `universe` in the script |
+| `--through DATE` | Last day of training data, as `YYYY-MM-DD`. Replaces `through` in the script |
 | `--data NAME=FILE` | [Trained data](strata-format.md#trained-data) for a layer. Replaces an import of the same name. Repeatable |
-| `--width [LAYER=]BITS` | [Numeric width](strata-format.md#numeric-width), 32 or 64. Repeatable |
+| `--width [LAYER=]BITS` | [Numeric width](language.md#numeric-width), 32 or 64. Repeatable |
 | `-o`, `--out FILE` | Output file. Default: the model name with the extension `.sco` |
 
 ### `strata stubs`
@@ -48,7 +48,7 @@ Print the built-in names of scripts as Python declarations, for [editors](editor
 
 ### `strata layers`
 
-List the available layer types.
+List the available [functions](functions.md) by the type of layer they create.
 
 ### `strata show MODEL`
 

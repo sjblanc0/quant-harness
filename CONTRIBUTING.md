@@ -49,7 +49,7 @@ editing the documentation.
 1. Declare the layer and its settings in [`compile/src/layers.rs`](compile/src/layers.rs).
 2. Implement it in [`compile/src/run.rs`](compile/src/run.rs).
 3. Add tests with hand-computed values to [`compile/tests/run.rs`](compile/tests/run.rs).
-4. Document it in [`docs/strata-format.md`](docs/strata-format.md#layer-types).
+4. Document it in [`docs/functions.md`](docs/functions.md). Scripts and `strata stubs` know it from its declaration.
 
 ## Pull requests
 

@@ -360,11 +360,10 @@ def test_schedules_are_read_as_written(text, label):
 
 def test_a_model_compiled_as_in_the_guide_trades(tmp_path, monkeypatch):
     guide = (Path(__file__).parents[2] / "docs" / "compiling-models.md").read_text()
-    *steps, _ = re.findall(r"```python\n(.*?)```", guide, re.S)  # the last one needs PyTorch
     monkeypatch.chdir(tmp_path)
-    done = {}
-    for step in steps:
-        exec(step, done)
+    for text in re.findall(r"```python\n(.*?)```", guide, re.S)[:2]:
+        Path(text.split()[1]).write_text(text)
+    strata.build(Path("day-1.strata")).save("day-1.sco")
     install(Path("day-1.sco"), tmp_path)
     Path("m.toml").write_text('model = "day-1"\n[data]\nuse = "synthetic"\nfreq = "5m"\n')
     engine = start(Deployment.read(tmp_path / "m.toml"))

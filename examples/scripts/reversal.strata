@@ -1,0 +1,12 @@
+"""Scores stocks with a model that is trained in Python: strata compile reversal.strata"""
+
+from training import scorer, symbols, through
+
+model(name="reversal", decide="daily at close+5m", universe=symbols, through=through)
+
+bars = pipe("close", per="symbol", every="1D", gaps="keep")
+
+r1 = change(bars.close, 1)
+r5 = change(bars.close, 5)
+score = scorer(r1, r5)
+output(weights=long_short(first(score, 0), 0.25))

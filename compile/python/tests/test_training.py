@@ -1,13 +1,14 @@
 """From a model in memory to a compiled one: no file in between, and the same numbers out."""
 
 import io
-import re
+import json
 from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
 import pytest
 import strata
+from scripts import follow_the_guide
 
 SYMBOLS = [f"S{i}" for i in range(12)]
 BARS = 8
@@ -147,11 +148,8 @@ def test_networks_that_cannot_be_compiled():
 
 def test_the_guide_works(tmp_path, monkeypatch):
     guide = (Path(__file__).parents[3] / "docs" / "compiling-models.md").read_text()
-    *steps, network = re.findall(r"```python\n(.*?)```", guide, re.S)
     monkeypatch.chdir(tmp_path)
-    done = {}
-    for step in steps:
-        exec(step, done)
+    [network] = follow_the_guide(guide, tmp_path)
     assert strata.load("day-1.sco").name == "day-1"
 
     torch, _ = networks()
@@ -161,4 +159,12 @@ def test_the_guide_works(tmp_path, monkeypatch):
             assert tuple(x.shape) == (4, 60, 2)
             return x[:, -1].sum(1)
 
-    exec(network, done | {"module": Module()})
+    imported, layers = network.split("\n\n", 1)
+    head = """
+model(name="t", decide="every 30m", universe=["A", "B", "C", "D"], through="2024-05-31")
+bars = pipe("close", "volume", per="symbol", every="5m")
+"""
+    path = tmp_path / "network.strata"
+    path.write_text(f"{imported}\n{head}{layers}output(weights=weights(score))\n")
+    model = strata.build(path, data={"net": Module()})
+    assert "score" in json.loads(model.describe())["recipe"]["layers"]
