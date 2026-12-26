@@ -97,11 +97,11 @@ def test_functions_and_their_settings():
     text = """
 SLOW = 4 * 5
 
-def trend(x: Symbols[float], fast: int = 5, slow: int = SLOW) -> Symbols[float]:
+def trend(x, fast=5, slow=SLOW):
     quick = rolling_mean(x, fast)
     return quick - rolling_mean(x, slow)
 
-def both(x: Symbols[float]) -> tuple[Symbols[float], Market[float]]:
+def both(x):
     return x * 2, market_mean(x)
 
 near = trend(p.x)
@@ -118,8 +118,8 @@ a = double - middle
 
 def test_each_use_of_a_function_has_a_memory_of_its_own():
     text = """
-def smooth(x: Symbols[float], share: float) -> Symbols[float]:
-    level: Symbols[float] = share * x + (1 - share) * first(previous(level), x)
+def smooth(x, share):
+    level = share * x + (1 - share) * first(previous(level), x)
     return level
 
 a = smooth(p.x, 0.5) - smooth(smooth(p.x, 0.25), 0.5)
@@ -136,15 +136,72 @@ a = smooth(p.x, 0.5) - smooth(smooth(p.x, 0.25), 0.5)
     assert len(json.loads(check(text).recipe)["memory"]) == 3
 
 
+KINDS = """
+def smooth(x, share=0.5):
+    level = share * x + (1 - share) * first(previous(level), x)
+    middle = market_mean(previous(level)) + first(previous(middle), 0)
+    return level, middle
+def held(x, among):
+    return long_short(first(x, 0), 0.4, among=among)
+own = first(previous(book), 0) + 0 * previous(total)
+days = rank(previous(level)) + previous(high) + previous(calls) + previous(size)
+level, middle = smooth(p.x)
+high = max(account.equity, first(previous(high), 0))
+on = p.x > 1 if previous(on, start=False) else p.x > 2
+off = first(p.x < 0, previous(off))
+since = 0 if on or off else previous(since) + 1
+total = market_sum(first(previous(book), 0) * p.x) + middle
+calls = first(previous(calls), 0) + 1
+size = change(p.x, 1) * first(previous(near), 0)
+near = previous(size)
+risky = market_std(p.x) > 1 or previous(calm, start=True)
+calm = not previous(risky, start=False)
+sorted_ = market_mean(p.x, by=first(previous(sorted_), 1))
+book = held(level + since + high + own, among=on)
+a = book + days + total + sorted_ + (1 if risky and calm else 0)
+"""
+
+
+def test_previous_values_are_what_their_lines_give():
+    recipe = json.loads(check(KINDS).recipe)
+    per = {name: value["per"] for name, value in recipe["memory"].items()}
+    symbols = "level.level book level size near on off since sorted_".split()
+    market = "level.middle total high calls risky calm".split()
+    assert per == dict.fromkeys(symbols, "symbol") | dict.fromkeys(market, "market")
+    compile_(KINDS)
+    refuses("not a condition", "a = p.x if previous(a) else 0")
+    refuses("rank compares symbols", "b = rank(previous(c))\nc = market_mean(p.x)\na = b + c")
+    refuses("which cannot be remembered", "a = previous(b) + p.x\nb = covariance(p.x, 60)")
+
+
+def test_what_functions_take():
+    refuses("None is not a value", "def f(x, n): return x * n\na = f(p.x, None)")
+    refuses("f cannot be a function", "def g(f): return f(1)\na = g(g)")
+    text = """
+def scaled(pipe_, by_=10, on=None_):
+    return pipe_.x * by_ if on else pipe_.x
+def twice(f): return f, f
+b, c = twice(scaled(p, on=True))
+a = b + c
+""".replace("=None_", "=False")
+    np.testing.assert_allclose(newest(text), 20 * X[-1])
+
+
+def test_functions_that_call_functions_have_a_limit():
+    lines = ["def f0(x): return x + 1"]
+    lines += [f"def f{i}(x): return max(f{i - 1}(x), f{i - 1}(-x))" for i in range(1, 30)]
+    refuses("than 10000", "\n".join([*lines, "a = previous(b, start=0) + p.x", "b = f29(a)"]))
+    refuses("than 10000", "\n".join([*lines, "a = f29(1) * p.x"]))
+
+
 def test_previous_of_what_is_defined_later():
     text = """
 last = previous(count_, start=10)
 was = previous(up, start=True)
 up = market_mean(p.x) > 0
-count_: Market[float] = last + 1
+count_ = last + 1
 a = count_ + 100 * was + 0 * p.x
 """
-    text = text.replace("up = ", "up: Market[bool] = ")
     found = history(text)[:, 0]
     up = np.concatenate([[True], X.mean(axis=1)[:-1] > 0])
     np.testing.assert_allclose(found, 11 + np.arange(DAYS) + 100 * up)
@@ -183,45 +240,40 @@ PROBLEMS = {
     "a = ranks(p.x)": "3:5: ranks is not defined; did you mean rank?",
     "a = rank(p.q)": "3:10: p has no q; it has x",
     "a = rank(p)": "3:10: rank takes values that change, not a whole pipe",
-    "a = rank(1)": "3:10: rank takes values that change, not int",
+    "a = rank(1)": "3:10: rank takes values that change, not a fixed",
     "a = rank(market_mean(p.x))": "3:5: rank compares symbols, but this is one value",
-    "a = p.x if p.x else 0": "3:12: p.x is Symbols[float], not a condition: write p.x > 0",
-    "a = p.x and p.x > 0": "3:5: p.x is Symbols[float], not a condition",
+    "a = p.x if p.x else 0": "3:12: p.x is one number per symbol, not a condition: write",
+    "a = p.x and p.x > 0": "3:5: p.x is one number per symbol, not a condition",
     "a = rolling_mean(p.x)": "3:5: rolling_mean needs window=...",
     "a = rolling_mean(p.x, 5, size=3)": "3:26: rolling_mean has no size; it has x, window",
     "a = rolling_mean(p.x, 5, window=3)": "3:26: window is given twice",
-    "a = rolling_mean(p.x, p.x)": "3:23: window is fixed when compiling, but p.x is Symbols[float]",
+    "a = rolling_mean(p.x, p.x)": "3:23: window is fixed when compiling, but p.x is",
     "a = rolling_mean(p.x, 0)": '3:5: layer "a": window = 0: use a whole number from 2',
     "a = change(p.x, 5 / 2)": '3:5: layer "a": bars = 2.5: use a whole number',
-    "a = rank(p.x, among=p.x)": "3:21: among needs Symbols[bool], but p.x is Symbols[float]: did",
-    "a = rank(p.x, among=market_mean(p.x) > 0)": "among needs Symbols[bool], but this is Market",
-    "a: Market[float] = p.x": "3:20: p.x is Symbols[float], not Market[float]: use a function such",
-    "a: Symbols[bool] = p.x": "3:20: p.x is Symbols[float], not Symbols[bool]: did you mean p.x >",
-    "a: Symbols[int] = p.x": "3:4: write Symbols[float] or Symbols[bool]",
-    "a = previous(a) + p.x": "3:14: say what a is where it is defined, on line 3: a: Sym",
+    "a = rank(p.x, among=p.x)": "3:21: among needs one condition per symbol, but p.x is one number",
+    "a = rank(p.x, among=market_mean(p.x) > 0)": "needs one condition per symbol, but this is one",
     "a = previous(p.x)": "3:14: write previous(x) or previous(x, start=0), where x is a name",
-    "a: Symbols[float] = previous(a, start=0) + previous(a)": "3:44: previous(a) has another start",
-    "a: Symbols[float] = previous(a, start=p.x)": "3:39: start is a fixed number",
-    "a: Market[float] = previous(a) + p.x": "3:20: this is Symbols[float], not Market[float]",
-    "N = 5\na = p.x + previous(N)": "4:20: N is int: only values that change can be remembered",
+    "a = previous(a, start=0) + previous(a)": "3:28: previous(a) has another start",
+    "a = previous(a, start=p.x)": "3:23: start is a fixed number",
+    "N = 5\na = p.x + previous(N)": "4:20: N is a fixed whole number: only values",
     "a = b + 1\nb = p.x": "3:5: b has no value before line 4; for its value at the last decision",
     "a = p.x\na = p.x": "4:1: a has a value since line 3: give this one a new name",
     "b = p.x\na = p.x": "3:1: b is never used",
     "rank = p.x\na = rank": "3:1: rank is a word of Strata: choose another name",
-    "a = covariance(p.x, 60) + 1": "3:5: covariance(...) is Risk, several values per symbol",
+    "a = covariance(p.x, 60) + 1": "3:5: covariance(...) is a covariance matrix, several",
     "a = max(p.x, y=2)": "3:14: max has no y: give its values without names",
     "a = missing(p.x, 1)": "3:5: missing takes 1 value(s), not 2",
     "N = 5 / 0\na = p.x * N": "3:5: this is not a finite number",
     'g = group("Z")\na = p.x * g': '3:5: group "g": the model does not trade "Z"',
-    'a = p.x + "1"': "3:11: this is str, not a number",
+    'a = p.x + "1"': "3:11: this is text, not a number",
     "rank(p.x)\na = p.x": "3:1: this line does nothing: give the value a name",
     "a = [1, p.x]": "3:9: a list has fixed values",
-    "a = 5": "weights takes values that change, not int",
+    "a = 5": "weights takes values that change, not a fixed",
     "a = rank": "3:5: rank is a function: call it, as in rank(...)",
     "a = trees(p.x)": "3:5: trees is not a function: import the trained model and call it",
     "a = account.cost * p.x": "3:5: account has no cost; it has weight, equity, cash",
     "a = p.x\noutput(weights=weights(a))": "5:1: a script has one output(...)",
-    "x, y = p.x\na = x": "3:8: this gives one value, Symbols[float], not 2",
+    "x, y = p.x\na = x": "3:8: this gives one value, one number per symbol, not 2",
 }
 
 
@@ -230,19 +282,19 @@ def test_problems(body):
     assert f"t.strata:{PROBLEMS[body]}" in refuses("", body) or PROBLEMS[body] in refuses("", body)
 
 
-F = "def f(x: Symbols[float], n: int = 3) -> Symbols[float]:\n    "
+F = "def f(x, n=3):\n    "
 
 
 @pytest.mark.parametrize(
     ("body", "wanted"),
     [
         (f"{F}return f(x)\na = f(p.x)", "4:12: f cannot use itself"),
-        (f"{F}return x * n\na = f(p.x, 4.5)", "5:12: n of f: this is float, not int"),
+        (f"{F}return rolling_mean(x, n)\na = f(p.x, 4.5)", "window = 4.5: use a whole number"),
         (f"{F}return x * n\na = f(p.x, m=4)", "5:12: f has no m; it has x, n"),
         (f"{F}return x * n\na = f()", "5:5: f needs x"),
         (f"{F}return x * n\na = f(p.x, 1, 2)", "5:15: f takes 2 value(s), not 3"),
-        (f"{F}return market_mean(x)\na = f(p.x)", "4:12: market_mean(...) is Market[float], not S"),
-        (f"{F}return x, n\na = f(p.x)", "4:12: f says it gives Symbols[float], not 2 values"),
+        (f"{F}return rank(market_mean(x) + n)\na = f(p.x)", "4:12: rank compares symbols"),
+        (f"{F}return x, n\na = f(p.x)", "5:5: this gives 2 values: give each a name"),
         (f"{F}q = rank(x)\n    return x * n\na = f(p.x)", "4:5: q is never used"),
         (f"{F}return x * n\na = f", "weights takes values that change, not a function"),
         (f"{F}return x * m\nm = 2\na = f(p.x)", None),
@@ -311,9 +363,9 @@ def test_other_scripts(tmp_path):
     (tmp_path / "parts" / "trends.strata").write_text(
         "from base import WINDOW\n"
         "SHARE = 0.5\n"
-        "def trend(x: Symbols[float]) -> Symbols[float]:\n"
+        "def trend(x):\n"
         "    return SHARE * rolling_mean(x, WINDOW)\n"
-        "def other(x: Symbols[float]) -> Symbols[float]:\n"
+        "def other(x):\n"
         "    return x\n"
     )
     (tmp_path / "base.strata").write_text("WINDOW = 10\n")
@@ -355,7 +407,7 @@ def test_what_python_supplies():
     refuses(
         "4:19: x is given twice", "a = ranker(p.x, x=2 * p.x)".replace("p.x, x", "x=p.x, x"), **how
     )
-    refuses("ranker is Linear, not a number", "a = ranker + p.x", **how)
+    refuses("ranker is a trained model, not a number", "a = ranker + p.x", **how)
     several = {"training": {"ranker": ["linear", "linear"]}}
     script = check("a = ranker(p.x)", head=FROM, modules=several)
     assert script.data == {
@@ -384,7 +436,7 @@ def test_build_takes_a_path(tmp_path):
 def test_the_command_line(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     path = tmp_path / "day.strata"
-    path.write_text(f"{HEAD}def f(x: Market[float]) -> Market[float]: return x\na = p.x{END}")
+    path.write_text(f"{HEAD}def f(x): return x\na = p.x{END}")
     said, code = strata.cli(["check", "day.strata"])
     assert code == 0 and said.splitlines() == [
         "day.strata: no problems found in 1 layer",
@@ -476,10 +528,10 @@ p = pipe("x", "bid", "ask", per="symbol", every="1D", gaps="keep")
 m = pipe("z", per="market", every="1D", gaps="keep")
 g = group("A", "B")
 N = 5 * 2
-def trend(x: Symbols[float], fast: int = 5) -> tuple[Symbols[float], Market[bool]]:
-    level: Symbols[float] = 0.5 * x + 0.5 * first(previous(level), x)
+def trend(x, fast=5):
+    level = 0.5 * x + 0.5 * first(previous(level), x)
     return level - rolling_mean(x, fast), market_mean(x) > 0
-def book(x: Symbols[float], among: Symbols[bool]) -> Weights:
+def book(x, among):
     return long_short(first(x, 0), 0.4, among=among)
 near, up = trend(p.x)
 far, _ = trend(p.x * m.z, fast=N)
@@ -487,14 +539,14 @@ risk = covariance(p.x, 60)
 own = previous(held, start=0) + account.weight * now.month
 score = ranker(near, far, gap=near - far if up else spread_bps(p)) * size
 parts = optimize(score=first(score, 0), risk=risk, held=first(own, 0), cap=0.5, long=1)
-held: Weights = book(score + parts, among=not g and p.x > 0)
+held = book(score + parts, among=not g and p.x > 0)
 output(weights=held)
 """
 PIECES = """
 p p.x m m.z g N near up far risk own score parts held trend book ranker size 0 1 2.5 -1 True
 None nan "A" [1,2] ["A"] [ranker] (p.x,m.z) previous(held) previous(own) previous(near) group("A")
 rank(p.x) covariance(p.x,60) factors(p.x,60,count=1) weights(p.x) pipe("x",per="symbol",every="1D")
-account now account.equity Symbols[float] x level fast float32(p.x) max(1,2) long_short""".split()
+account now account.equity x level fast float32(p.x) max(1,2) long_short""".split()
 
 
 def test_scrambled_scripts_are_explained():

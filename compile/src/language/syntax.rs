@@ -28,8 +28,6 @@ pub enum What {
     Tuple(Vec<Expr>),
     /// `value.name`
     Field(Box<Expr>, String),
-    /// `value[index]`, which only types have.
-    Index(Box<Expr>, Box<Expr>),
     Call(Box<Expr>, Vec<Argument>),
     /// `-`, `+` or `not`
     One(&'static str, Box<Expr>),
@@ -63,10 +61,9 @@ pub enum Does {
         module: String,
         names: Vec<Imported>,
     },
-    /// `a = value`, `a: Type = value` or `a, b = value`
+    /// `a = value` or `a, b = value`
     Assign {
         targets: Vec<(String, Place)>,
-        kind: Option<Expr>,
         value: Expr,
     },
     Define(Function),
@@ -86,7 +83,6 @@ pub struct Imported {
 pub struct Function {
     pub name: String,
     pub takes: Vec<Parameter>,
-    pub gives: Expr,
     pub body: Vec<Statement>,
     pub result: Expr,
 }
@@ -95,7 +91,6 @@ pub struct Function {
 pub struct Parameter {
     pub place: Place,
     pub name: String,
-    pub kind: Expr,
     pub default: Option<Expr>,
 }
 
@@ -371,32 +366,24 @@ impl Reader {
             if takes.iter().any(|p| p.name == name) {
                 return Err(Fault::new(place, format!("{name} is there twice")));
             }
-            if !self.take(":") {
-                let why = format!("write the type of {name}, such as {name}: Symbols[float]");
-                return Err(Fault::new(place, why));
-            }
-            let kind = self.kind()?;
+            self.no_type(":")?;
             let default = if self.take("=") { Some(self.value()?) } else { None };
             if default.is_none() && takes.last().is_some_and(|p| p.default.is_some()) {
                 let why = format!("{name} has no default, so it goes before those that have one");
                 return Err(Fault::new(place, why));
             }
-            takes.push(Parameter { place, name, kind, default });
+            takes.push(Parameter { place, name, default });
             if !self.take(",") {
                 self.need(")")?;
                 break;
             }
         }
-        if !self.take("->") {
-            let why = format!("write what {name} gives, such as -> Symbols[float]");
-            return Err(Fault::new(self.place(), why));
-        }
-        let gives = self.kind()?;
+        self.no_type("->")?;
         self.need(":")?;
         if *self.peek() != Token::Line {
-            // `def f(x: float) -> float: return x`
+            // `def f(x): return x`
             let result = self.give()?;
-            let does = Does::Define(Function { name, takes, gives, body: vec![], result });
+            let does = Does::Define(Function { name, takes, body: vec![], result });
             return Ok(Statement { place, does });
         }
         self.at += 1;
@@ -419,7 +406,7 @@ impl Reader {
             return Err(Fault::new(self.place(), "nothing can follow the return of a function"));
         }
         self.at += 1;
-        Ok(Statement { place, does: Does::Define(Function { name, takes, gives, body, result }) })
+        Ok(Statement { place, does: Does::Define(Function { name, takes, body, result }) })
     }
 
     fn give(&mut self) -> Read<Expr> {
@@ -433,19 +420,8 @@ impl Reader {
 
     fn simple(&mut self, place: Place) -> Read<Statement> {
         let first = self.values()?;
-        let kind = if self.sees(":") {
-            if !matches!(first.what, What::Name(_)) {
-                return Err(Fault::new(place, "only a single name can have a type"));
-            }
-            self.at += 1;
-            Some(self.kind()?)
-        } else {
-            None
-        };
+        self.no_type(":")?;
         if !self.take("=") {
-            if let (Some(_), What::Name(name)) = (&kind, &first.what) {
-                return Err(Fault::new(place, format!("{name} has a type, but no value")));
-            }
             if let What::Name(_) | What::Call(..) | What::Text(_) = first.what {
                 self.line()?;
                 return match first.what {
@@ -475,35 +451,16 @@ impl Reader {
             return Err(Fault::new(self.place(), "give one name a value per line"));
         }
         self.line()?;
-        Ok(Statement { place, does: Does::Assign { targets, kind, value } })
+        Ok(Statement { place, does: Does::Assign { targets, value } })
     }
 
-    /// A type: `float`, `Symbols[float]` or `tuple[Weights, float]`.
-    fn kind(&mut self) -> Read<Expr> {
-        let place = self.place();
-        let word = match self.peek() {
-            Token::Name(word) if word == "None" => {
-                return Err(Fault::new(place, "a function gives a value"))
-            }
-            _ => self.name("a type")?.0,
-        };
-        let base = Expr { place, what: What::Name(word) };
-        if !self.take("[") {
-            return Ok(base);
+    /// Python has types after these signs.
+    fn no_type(&self, sign: &str) -> Read<()> {
+        if self.sees(sign) {
+            let why = "scripts do not write types: they are worked out from the values";
+            return Err(Fault::new(self.place(), why));
         }
-        self.deeper(|r| {
-            let start = r.place();
-            let mut parts = vec![r.kind()?];
-            while r.take(",") {
-                parts.push(r.kind()?);
-            }
-            r.need("]")?;
-            let inner = match parts.len() {
-                1 => parts.remove(0),
-                _ => Expr { place: start, what: What::Tuple(parts) },
-            };
-            Ok(Expr { place, what: What::Index(Box::new(base), Box::new(inner)) })
-        })
+        Ok(())
     }
 
     /// One value, or several with commas between them.
@@ -751,17 +708,14 @@ fn statement(statement: &Statement) -> Value {
             let names: Vec<_> = names.iter().map(|n| json!([n.name, n.local])).collect();
             json!(["from", module, names])
         }
-        Does::Assign { targets, kind, value } => {
+        Does::Assign { targets, value } => {
             let targets: Vec<_> = targets.iter().map(|(name, _)| name).collect();
-            json!(["=", targets, kind.as_ref().map(expr), expr(value)])
+            json!(["=", targets, expr(value)])
         }
         Does::Define(f) => {
-            let takes: Vec<_> = f
-                .takes
-                .iter()
-                .map(|p| json!([p.name, expr(&p.kind), p.default.as_ref().map(expr)]))
-                .collect();
-            json!(["def", f.name, takes, expr(&f.gives), to_json(&f.body), expr(&f.result)])
+            let takes: Vec<_> =
+                f.takes.iter().map(|p| json!([p.name, p.default.as_ref().map(expr)])).collect();
+            json!(["def", f.name, takes, to_json(&f.body), expr(&f.result)])
         }
         Does::Say(value) => json!(["say", expr(value)]),
     }
@@ -779,7 +733,6 @@ fn expr(value: &Expr) -> Value {
         What::List(parts) => json!(["list", all(parts)]),
         What::Tuple(parts) => json!(["tuple", all(parts)]),
         What::Field(of, name) => json!([".", expr(of), name]),
-        What::Index(of, index) => json!(["[]", expr(of), expr(index)]),
         What::Call(of, arguments) => {
             let arguments: Vec<_> =
                 arguments.iter().map(|a| json!([a.name, expr(&a.value)])).collect();

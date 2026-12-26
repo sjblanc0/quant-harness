@@ -1,7 +1,7 @@
 # Strata language
 
 A `.strata` file is a script that defines a model. It uses Python's syntax, but is read by the Strata
-compiler and never run as Python. Types are checked when compiling.
+compiler and never run as Python. Mistakes, such as ranking a single number, are found when compiling.
 
 ```python
 model(
@@ -15,7 +15,7 @@ bars = pipe("close", "volume", per="symbol", every="1D", gaps="keep")
 hedges = group("SPY")
 
 
-def trend(returns: Symbols[float], fast: int = 20, slow: int = 120) -> Symbols[float]:
+def trend(returns, fast=20, slow=120):
     return rolling_mean(returns, fast) - rolling_mean(returns, slow)
 
 
@@ -42,8 +42,8 @@ completion.
 | `model(...)` | Name, schedule, symbols and training date. Required once, before any layer |
 | `bars = pipe(...)` | An input. See [Pipes](#pipes) |
 | `hedges = group("SPY")` | A set of symbols. See [Groups](#groups) |
-| `def trend(...) -> ...:` | A function. See [Functions](#functions) |
-| `r1 = change(bars.close, 1)` | A value. The type is optional: `r1: Symbols[float] = ...` |
+| `def trend(...):` | A function. See [Functions](#functions) |
+| `r1 = change(bars.close, 1)` | A value |
 | `output(weights=...)` | The target weights. Required once |
 
 A name is assigned once. A value that is never used is an error, unless its name starts with `_`.
@@ -80,31 +80,31 @@ These inputs are filled by the harness and need no pipe:
 | `account.equity`, `account.cash` | Value and cash of the account |
 | `now.sessions`, `now.month`, `now.weekday`, ... | The clock. See [Built-in pipes](strata-format.md#built-in-pipes) |
 
-## Types
+## Kinds of values
 
-| Type | Description |
+The compiler works out what each value is and checks how it is used. Scripts do not declare types, and Python's type
+annotations are not accepted.
+
+| Kind | Examples |
 |---|---|
-| `Symbols[float]`, `Symbols[bool]` | One value per symbol |
-| `Market[float]`, `Market[bool]` | One value for the market |
-| `Weights` | A portfolio. The only type that `output` accepts |
-| `Risk`, `Factors` | Results of [risk models](strata-format.md#risk-models), for the functions that use them |
-| `Trees`, `Linear`, `Network`, `States`, `Custom` | Trained models |
-| `Pipe` | A whole pipe, for functions such as `spread_bps` |
-| `int`, `float`, `bool`, `str` | Settings, which are fixed when compiling |
+| One number per symbol | `bars.close`, `rank(r1)` |
+| One condition per symbol | `r1 > 0`, `group("SPY")` |
+| One number or condition for the market | `market_mean(r1)`, `account.equity > 1e5` |
+| A portfolio | `long_short(...)`, `weights(...)`. The only kind that `output` accepts |
+| A covariance matrix, or factor loadings | [Risk models](strata-format.md#risk-models), for the functions that use them |
+| A trained model | See [Trained models](#trained-models) |
+| A whole pipe | `quotes`, for functions such as `spread_bps` |
+| A fixed value | `20`, `0.5`, `True`, `"SPY"`. Settings of functions must be fixed |
 
-Types are required for the arguments and results of functions, and for values that
-[`previous`](#memory) reads before they are defined. A type that is given must be right.
-
-- `Symbols` combined with `Market` gives `Symbols`. Functions such as `market_mean` go the other way.
-- Conditions must be `bool`. Write `x > 0` instead of `x`.
+- A value per symbol combined with one for the market gives one per symbol. Functions such as `market_mean` go the
+  other way.
+- A condition is required where one is used. Write `x > 0` instead of `x`.
 - In arithmetic, `True` counts as 1 and `False` as 0.
-- `Weights` can be used as `Symbols[float]`. Arithmetic on `Weights` gives `Symbols[float]`, and
-  `weights(...)` turns the result into a portfolio again.
-- `Market` and fixed numbers can be compared and combined with everything except `Risk`, `Factors` and
-  trained models.
+- Arithmetic on a portfolio gives one number per symbol, and `weights(...)` turns the result into a portfolio again.
+- Covariance matrices, factor loadings and trained models cannot be used in arithmetic.
 
 ```
-day-1.strata:18:52: among needs Symbols[bool], but volume is Symbols[float]: did you mean volume > 0?
+day-1.strata:18:55: among needs one condition per symbol, but volume is one number per symbol: did you mean volume > 0?
     output(weights=long_short(score, fraction=0.25, among=volume))
                                                           ^
 ```
@@ -161,14 +161,14 @@ hedges = group("SPY", "IWM")
 stocks = not hedges
 ```
 
-A group is a `Symbols[bool]`: true for its symbols. It can be used in any condition and as `among`.
+A group is a condition per symbol: true for its members. It can be used in any condition and as `among`.
 
 ## Functions
 
 ```python
-def smooth(x: Symbols[float], share: float = 0.1) -> tuple[Symbols[float], Market[float]]:
+def smooth(x, share=0.1):
     """Moves towards x by a share of the distance at each decision."""
-    level: Symbols[float] = share * x + (1 - share) * first(previous(level), x)
+    level = share * x + (1 - share) * first(previous(level), x)
     return level, market_mean(level)
 
 
@@ -176,12 +176,13 @@ calm, middle = smooth(r1)
 quick, _ = smooth(r1, share=0.5)
 ```
 
-A function has assignments and ends with one `return`. With several results, their types are listed in
-`tuple[...]`, and the call assigns a name to each. A function can use the values of the script that are defined
-above the call, and other functions, but not itself. Each call has its own layers and memory. In the
-dashboard and in `model.layers`, the values inside are named after the result: `calm`, `calm.level`.
+A function has assignments and ends with one `return`. With several results, the call assigns a name to each.
+A function can use the values of the script that are defined above the call, and other functions, but not
+itself. Each call has its own layers and memory. In the dashboard and in `model.layers`, the values inside are
+named after the result: `calm`, `calm.level`.
 
-A function that is never called is only checked for syntax, and `strata check` lists it.
+A function is checked where it is called, with the values it is given there. One that is never called is only checked
+for syntax, and `strata check` lists it.
 
 ## Memory
 
@@ -189,7 +190,7 @@ A function that is never called is only checked for syntax, and `strata check` l
 it is defined, including in its own definition:
 
 ```python
-level: Symbols[float] = 0.1 * r1 + 0.9 * first(previous(level), r1)
+level = 0.1 * r1 + 0.9 * first(previous(level), r1)
 ```
 
 | Form | Value at the first decision |
@@ -214,7 +215,7 @@ score = ranker(near, bars.volume, gap=near - far)
 ```
 
 The names must match the features used in training. They are the name of each value or field, or the name
-given with `=`, which expressions need. Settings of the layer type, such as `history=60` for a network, are
+given with `=`, which expressions need. Settings of the model, such as `history=60` for a network, are
 also given by name. `history`, `symbols`, `state` and `width` are therefore not available as names of features
 where the model has such a setting.
 
@@ -267,12 +268,12 @@ ranker = lgb.Booster(model_file=Path(__file__).with_name("ranker.txt"))
 
 | Value in Python | In the script |
 |---|---|
-| LightGBM model | `Trees` |
-| PyTorch module | `Network` |
-| `strata.linear(...)`, `strata.states(...)` | `Linear`, `States` |
-| `Path` of a saved model or of a [custom layer](strata-format.md#custom-layers) | The type of its content |
+| LightGBM model | A tree model |
+| PyTorch module | A network |
+| `strata.linear(...)`, `strata.states(...)` | A linear model, or a hidden Markov model |
+| `Path` of a saved model or of a [custom layer](strata-format.md#custom-layers) | The model in the file |
 | List of trained models of one type | Their average |
-| `int`, `float`, `bool`, `str`, date, also from NumPy and pandas | A fixed value. Dates become text |
+| Number, `True` or `False`, text or date, also from NumPy and pandas | A fixed value. Dates become text |
 | List, tuple or array of these | A list, such as for `universe` or `group` |
 
 - The values are stored in the `.sco` file. The harness needs neither the module nor its libraries.
@@ -280,7 +281,7 @@ ranker = lgb.Booster(model_file=Path(__file__).with_name("ranker.txt"))
   function of a script, or as a [custom layer](strata-format.md#custom-layers).
 - The module runs each time the script is compiled. If training takes long, save its result and load it in the
   module.
-- The syntax and types of the script are checked first, so that a mistake is found before a training starts.
+- The script is checked first, so that a mistake is found before a training starts.
   `strata check` does not run the module.
 - Compiling a script runs the code it imports. Only compile scripts that you trust. Installing and running a
   `.sco` file does not run Python code.
@@ -292,7 +293,7 @@ Python, and needs `--data` for every trained model.
 
 ## Differences from Python
 
-These are not available: loops, `if` statements, classes, `lambda`, comprehensions, `try`, `with`,
+These are not available: type annotations, loops, `if` statements, classes, `lambda`, comprehensions, `try`, `with`,
 decorators, f-strings, dictionaries, indexing, and assigning a name twice. The compiler names the line and
 suggests an alternative. To generate many similar layers, build a [recipe](strata-format.md#recipes) as a
 dictionary in Python.
