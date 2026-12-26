@@ -698,6 +698,9 @@ dev = [
     { name = "ruff" },
     { name = "strata-compile" },
 ]
+lint = [
+    { name = "ruff" },
+]
 
 [package.metadata]
 requires-dist = [
@@ -716,6 +719,7 @@ dev = [
     { name = "ruff", specifier = ">=0.6" },
     { name = "strata-compile", directory = "../compile/python" },
 ]
+lint = [{ name = "ruff", specifier = ">=0.6" }]
 
 [[package]]
 name = "toolz"
