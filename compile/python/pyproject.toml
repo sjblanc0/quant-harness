@@ -1,7 +1,7 @@
 [project]
 name = "strata-compile"
 version = "0.1.0"
-description = "Compile layered trading models into .sco files, and run them."
+description = "Compiler and runtime for Strata, a language and compiled format for trading strategies."
 requires-python = ">=3.11"
 license = "GPL-3.0-or-later"
 license-files = ["LICENSE"]

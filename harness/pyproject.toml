@@ -1,7 +1,7 @@
 [project]
 name = "strata-harness"
 version = "0.1.0"
-description = "Run any trading model on a schedule: backtest, paper and live with the same code."
+description = "Trading harness: backtest, paper trade and run strategies live from the same compiled file or Python class."
 requires-python = ">=3.11"
 license = "GPL-3.0-or-later"
 license-files = ["LICENSE"]
