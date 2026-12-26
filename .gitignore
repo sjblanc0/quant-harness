@@ -5,6 +5,8 @@
 /data/
 /.plans/
 *.strata
+!/examples/scripts/*.strata
+!/compile/tests/data/*.strata
 *.sco
 *.bundle
 .strata/

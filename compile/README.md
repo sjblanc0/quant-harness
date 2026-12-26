@@ -1,6 +1,6 @@
 # strata-compile
 
-Compiler and runtime for [Strata](../docs/strata-format.md), a binary format for layered trading models.
+Compiler and runtime for [Strata](../docs/language.md), a language for layered trading models.
 Written in Rust, with Python bindings.
 
 ## Installation
@@ -24,25 +24,30 @@ Both require [Rust](https://rustup.rs) at install time.
 From the command line, in this directory:
 
 ```sh
-printf 'AAA BBB CCC' > symbols.txt
-strata compile tests/data/day.toml --data trees=tests/data/trees.txt \
-  --universe symbols.txt --through 2024-06-28 --out day-1.sco
-strata show day-1.sco
+strata compile ../examples/scripts/trend.strata
+strata show trend.sco
 ```
 
 From Python:
 
 ```python
+from pathlib import Path
+
 import strata
 
-model = strata.build(recipe, universe=symbols, through="2024-06-28", data={"trees": booster})
-model.save("day-1.sco")
+model = strata.build(Path("../examples/scripts/trend.strata"))
+model.save("trend.sco")
 ```
+
+`cargo run -- compile ...` runs the stand-alone compiler `stratac`. It does not run Python modules that a script
+imports, and needs `--data` for trained models.
 
 ## Documentation
 
 - [Compiling models](../docs/compiling-models.md)
-- [Strata format reference](../docs/strata-format.md)
+- [Language reference](../docs/language.md)
+- [Functions reference](../docs/functions.md)
+- [Strata format](../docs/strata-format.md)
 - [Contributing](../CONTRIBUTING.md)
 
 ## Project layout

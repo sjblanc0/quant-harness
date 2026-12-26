@@ -7,6 +7,7 @@ import inspect
 import json
 import re
 from keyword import iskeyword
+from pathlib import Path
 from typing import Any
 
 import strata
@@ -170,3 +171,18 @@ def check_calls(text: str, names: dict[str, Any]) -> None:
             if inspect.isfunction(function):
                 named = {keyword.arg: 0 for keyword in node.keywords}
                 inspect.signature(function).bind(*node.args, **named)
+
+
+def follow_the_guide(guide: str, folder: Path) -> list[str]:
+    """Do what docs/compiling-models.md says: write its files, compile, and run the rest."""
+    first, network = guide.split("## PyTorch networks")
+    done: dict[str, Any] = {}
+    for block in re.findall(r"```(?:python|sh)\n(.*?)```", first, re.S):
+        if name := re.match(r"# (\S+\.(?:strata|py))\n", block):
+            (folder / name[1]).write_text(block)
+        elif block.startswith("strata compile"):
+            said, code = strata.cli(block.split()[1:])
+            assert code == 0, said
+        elif not block.startswith(("strata", "pip")):
+            exec(block, done)
+    return re.findall(r"```python\n(.*?)```", network, re.S)

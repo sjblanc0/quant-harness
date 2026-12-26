@@ -32,10 +32,21 @@ rounds = 300        # any other key is passed on to the training
 # train.py, in the workspace
 from pathlib import Path
 
+import strata
+
+strata.job().save(strata.build(Path("day-1.strata")))
+```
+
+The training itself is in the [Python module](language.md#python-modules) that the script imports:
+
+```python
+# training.py, for: from training import ranker, symbols, through
 import lightgbm as lgb
 import strata
 
 job = strata.job()
+symbols, through = job.symbols, job.through
+
 bars = job.read("bars")  # a DataFrame: time, symbol, known_at and the fields
 features, target = prepare(bars)  # your code
 ranker = lgb.train(
@@ -43,37 +54,10 @@ ranker = lgb.train(
     lgb.Dataset(features, target),
     num_boost_round=job.options["rounds"],
 )
-
-job.save(
-    strata.build(
-        Path("recipe.toml").read_text(),
-        universe=job.symbols,
-        through=job.through,
-        data={"ranker": ranker},
-    )
-)
 ```
 
-If the model is a [script](language.md), the training can be in the module that it imports, which uses
-`strata.job()` in the same way. The command then only compiles the script:
-
-```python
-# train.py
-from pathlib import Path
-
-import strata
-
-strata.job().save(strata.build(Path("day-1.strata")))
-```
-
-```python
-# training.py, imported by day-1.strata: from training import ranker, symbols, through
-import strata
-
-job = strata.job()
-symbols, through = job.symbols, job.through
-ranker = fit(job.read("bars"))  # your code
-```
+The training can also be in `train.py` and pass its results on with
+`strata.build(..., universe=job.symbols, through=job.through, data={"ranker": ranker})`.
 
 ### Settings
 
@@ -138,7 +122,7 @@ With the directory from `--inputs`, the script can be developed in a notebook: `
 
 A deployment starts with the file that `model` refers to. If the file is replaced later, for example with
 `strata install`, the new file is activated at the next daily check or refit, and replaces the version trained here.
-Do this after changing the recipe or the symbols.
+Do this after changing the script or the symbols.
 
 ### Backtests
 

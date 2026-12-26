@@ -54,7 +54,7 @@ The page of a deployment shows its latest backtest next to its paper or live res
 
 ### Warm-up
 
-Models with [memory](strata-format.md#memory) start without any. A model that measures the volatility of its own
+Models with [memory](language.md#memory) start without any. A model that measures the volatility of its own
 returns over 63 days, for example, does not know it for the first 63 days. To let the model run over the time before
 the start first, set `warm_up` in the deployment:
 
@@ -115,7 +115,7 @@ save_backtest(result, "day-1", note="7 bps")  # show it in the dashboard
 Pass one model for each training period. Each one is used from the session after the last day of its training data:
 
 ```python
-folds = [strata.build(recipe, universe=symbols, through=day, data=train(day)) for day in days]
+folds = [strata.build(Path("day-1.strata"), through=day, data=train(day)) for day in days]
 result = simulate(folds, {"bars": bars}, "2018-01-02", "2024-06-28")
 ```
 

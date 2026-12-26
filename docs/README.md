@@ -7,7 +7,7 @@
 | [Installation](installation.md) | Install for a user or as a system service |
 | [Getting started](getting-started.md) | Run the example workspace |
 | [Writing models](writing-models.md) | Implement, backtest and deploy a Python model |
-| [Compiling models](compiling-models.md) | Export a trained model to a `.sco` file |
+| [Compiling models](compiling-models.md) | Turn a trained model into a `.sco` file |
 | [Editor support](editors.md) | Highlighting, completion and formatting of scripts |
 | [Deploying Strata models](deploying-models.md) | Run a `.sco` file |
 | [Order execution](execution.md) | Limit orders, auctions, slices, and closing positions |
@@ -25,8 +25,9 @@
 |---|---|
 | [Configuration](configuration.md) | File locations, deployment files and `config.toml` |
 | [Command line](cli.md) | `strata` commands and options |
-| [Strata language](language.md) | Scripts, values, functions and imports |
-| [Strata format](strata-format.md) | Recipes, pipes, layers and the file format |
+| [Strata language](language.md) | Scripts, pipes, values, memory and imports |
+| [Functions](functions.md) | All built-in functions of the Strata language |
+| [Strata format](strata-format.md) | Trained data, the Python API and the compiled file |
 
 ## Concepts
 

@@ -3,9 +3,10 @@
 //!     rustup target add wasm32-unknown-unknown
 //!     rustc --target wasm32-unknown-unknown --crate-type cdylib -O -C strip=debuginfo kalman.rs -o kalman.wasm
 //!
-//! In the recipe:
+//! In a script, with `kalman = Path("kalman.wasm")` in `training.py`:
 //!
-//!     level = { type = "custom", of = ["price", "noise"], history = 60, data = "kalman" }
+//!     from training import kalman
+//!     level = kalman(price, noise, history=60)
 //!
 //! `price` is the series, and `noise` is how much of a change is noise, relative to a real move.
 

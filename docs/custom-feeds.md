@@ -1,6 +1,6 @@
 # Custom feeds
 
-A feed provides the data for one [pipe](strata-format.md#pipes) of a Strata model. It is a Python class
+A feed provides the data for one [pipe](language.md#pipes) of a Strata model. It is a Python class
 with a `fetch` method. No base class is required.
 
 ## Implement the feed

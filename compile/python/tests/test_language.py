@@ -5,9 +5,11 @@ That scripts give the same weights as recipes is tested everywhere else: see con
 
 import ast
 import builtins
+import inspect
 import io
 import json
 import random
+import re
 import tokenize
 from pathlib import Path
 
@@ -456,7 +458,8 @@ def test_the_command_line(tmp_path, monkeypatch):
 
 # Documentation
 
-PAGE = Path(__file__).parents[3] / "docs" / "language.md"
+ROOT = Path(__file__).parents[3]
+PAGES = [ROOT / "docs" / "language.md", ROOT / "docs" / "functions.md"]
 BEFORE = """
 bars = pipe("close", "volume", per="symbol", every="1D", gaps="keep")
 r1 = change(bars.close, 1)
@@ -468,38 +471,72 @@ liquid = bars.volume > 0
 """
 
 
+def examples(page):
+    """The scripts and parts of scripts in a page, without the code that is really Python."""
+    found = [part.split("```")[0] for part in page.read_text().split("```python\n")[1:]]
+    return [
+        e
+        for e in found
+        if not {"import strata", "from pathlib import Path"} & set(e.splitlines())
+        and "strata.build" not in e
+    ]
+
+
 def in_a_script(example):
     """The example with what it leaves out: a header, and the values that it uses."""
     tree = ast.parse(example)
     names = (node for node in ast.walk(tree) if isinstance(node, ast.Name))
     made = {name.id for name in names if isinstance(name.ctx, ast.Store)}
+    imports = {a.name for node in tree.body if isinstance(node, ast.ImportFrom) for a in node.names}
     lines = example.splitlines()
     for i, node in enumerate(tree.body):
         if isinstance(node, ast.Expr):  # a value without a name
             lines[node.lineno - 1] = f"_{i} = {lines[node.lineno - 1]}"
+    head = [line for line in lines if line.startswith("from ")]
+    lines = [line for line in lines if not line.startswith("from ")]
+    if "ranker" in example and "ranker" not in imports:
+        head.append("from training import ranker")
     before = [line for line in BEFORE.splitlines() if line.split(" = ")[0] not in made]
     both = [lines, before] if "bars" in made else [before, lines]
-    text = "\n".join(sum(both, ['model(name="t", decide="daily at close+5m")']))
-    return "from training import ranker\n" + text if "ranker" in example else text
+    return "\n".join(sum(both, [*head, 'model(name="t", decide="daily at close+5m")']))
 
 
-def test_the_examples_of_the_documentation(tmp_path):
+@pytest.mark.parametrize("page", PAGES, ids=lambda page: page.stem)
+def test_the_examples_of_the_documentation(tmp_path, page):
     (tmp_path / "parts").mkdir()
     (tmp_path / "parts" / "trends.strata").write_text("trend = 5\n")
-    examples = [part.split("```")[0] for part in PAGE.read_text().split("```python\n")[1:]]
-    whole, *others = [e for e in examples if "strata.build" not in e and "\nimport " not in e]
-    path = tmp_path / "day.strata"
-    path.write_text(whole)
-    assert strata.build(path).name == "day-1"
-    assert len(others) >= 7
-    for example in others:
-        text = in_a_script("" if example.startswith("from ") else example)
-        text = example + text if example.startswith("from ") else text
+    found = examples(page)
+    assert len(found) >= 6
+    how = {"universe": ["A", "SPY", "IWM"], "through": "2024-06-28"}
+    for example in found:
+        if "model(" in example:
+            path = tmp_path / "day.strata"
+            path.write_text(example)
+            assert strata.build(path).name == "day-1"
+            continue
+        text = in_a_script(example)
+        end = "\noutput(weights=weights(bars.close))\n"
         try:
-            check(text, head="", end="\noutput(weights=weights(bars.close))\n", folder=tmp_path)
+            check(text, head="", end=end, folder=tmp_path)
         except ValueError as problem:
-            found = [line for line in str(problem).splitlines() if line.startswith("t.strata")]
-            assert all("is never used" in line for line in found), f"{problem}\n{text}"
+            lines = [line for line in str(problem).splitlines() if line.startswith("t.strata")]
+            assert all("is never used" in line for line in lines), f"{problem}\n{text}"
+        if "import" in text:
+            continue
+        # Each of its values in turn, so that the later checks see them too.
+        parts = [a for a in ast.parse(example).body if isinstance(a, ast.Assign | ast.AnnAssign)]
+        names = [n for a in parts for n in ast.walk(a) if isinstance(n, ast.Name)]
+        for name in {n.id for n in names if isinstance(n.ctx, ast.Store)} - {"_"}:
+            try:
+                end = f"\noutput(weights=weights(bars.close + {name}))\n"
+                script = check(text, head="", end=end)
+            except ValueError as problem:
+                known = "is never used", "is a whole pipe", "is a covariance", "is a set of factor"
+                lines = [line for line in str(problem).splitlines() if line.startswith("t.strata")]
+                told = all(any(k in line for k in known) for line in lines)
+                assert told, f"{problem}\n{text}"
+            else:
+                script.build({}, how["universe"], how["through"], None, {})
 
 
 def test_editors_know_every_name():
@@ -507,16 +544,48 @@ def test_editors_know_every_name():
     unknown = [w for w in words() if w not in declared and not hasattr(builtins, w)]
     assert unknown == ["memory"]  # it has no meaning, but would be confused with a recipe's
     check_calls(WHOLE, declared)
-    for part in PAGE.read_text().split("```python\n")[1:]:
-        check_calls(part.split("```")[0], declared)
+    for page in PAGES:
+        for example in examples(page):
+            check_calls(example, declared)
     with pytest.raises(TypeError):
         check_calls("rank(a, size=1)", declared)
 
 
-def test_the_documentation_has_every_type_and_function():
-    page = PAGE.read_text() + PAGE.with_name("strata-format.md").read_text()
-    ways = "`{}", "{}(", "{}[", " {} "
-    assert not [w for w in words() if not any(way.format(w) in page for way in ways)]
+def test_every_function_is_documented_as_it_is():
+    declared = {name: value for name, value in stubs().items() if inspect.isfunction(value)}
+    page = PAGES[1].read_text()
+    everywhere = {"among", "by", "width"}  # described once for all
+    for name, function in declared.items():
+        if name in ("model", "output", "pipe", "group", "previous"):
+            assert f"{name}(" in PAGES[0].read_text()
+            continue
+        assert f"`{name}`" in page or f"`{name}(" in page, name
+        wanted = inspect.signature(function).parameters
+        for row in re.findall(rf"`{name}\(([^)`]*)\)`", page):
+            if "..." in row or not page.count(f"| `{name}(") + page.count(f"`, `{name}("):
+                continue
+            has = [part.strip() for part in row.split(",") if part.strip()]
+            if any(kind.kind is kind.VAR_POSITIONAL for kind in wanted.values()):
+                continue
+            names = {part.rstrip("=") for part in has}
+            assert names - everywhere == set(wanted) - everywhere, f"{name}({row})"
+            for part in has:  # those with "=" cannot be given by their place
+                positional = wanted[part.rstrip("=")].kind is not inspect.Parameter.KEYWORD_ONLY
+                assert positional != part.endswith("="), f"{name}: {part}"
+
+
+def test_the_example_scripts():
+    scripts = sorted((ROOT / "examples" / "scripts").glob("*.strata"))
+    assert len(scripts) >= 2
+    for script in scripts:
+        assert strata.build(script).name == script.stem
+
+
+def test_the_script_in_the_readme(tmp_path):
+    [text] = [e for e in examples(ROOT / "README.md") if e.startswith("# trend.strata")]
+    path = tmp_path / "trend.strata"
+    path.write_text(text)
+    assert strata.build(path).name == "trend"
 
 
 # Anything else

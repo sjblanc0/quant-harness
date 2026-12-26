@@ -853,6 +853,7 @@ impl<'a> Meaning<'a> {
             return Ok(known.value.clone());
         }
         match name {
+            "_" => return fault(place, "_ stands for a value that is not used: give it a name"),
             "nan" => return Ok(Value::Number(f64::NAN)),
             "account" | "now" => {
                 let has =

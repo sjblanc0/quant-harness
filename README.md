@@ -18,7 +18,7 @@ trading and live trading.
 - Collection of all input data, within a configurable storage limit
 - Scheduled retraining on that data by a command of your own, with versions and rollback
 - Exposure, position and drawdown limits, enforced before orders are sent
-- A compiled model format, [Strata](docs/strata-format.md), for models trained in other projects
+- [Strata](docs/language.md), a small language for models that compiles to a single file, with trained models included
 - Pluggable data sources, feeds, brokers and trainers
 - A command-line interface and a local web dashboard
 
@@ -61,14 +61,16 @@ The daemon serves the dashboard at <http://127.0.0.1:8788>. Stop it with `strata
 | `strata up` | Start the daemon and the dashboard |
 | `strata status` | Show the state of each deployment |
 | `strata log NAME` | Show recent activity |
-| `strata compile FILE` | Compile a trained model into a `.sco` file |
+| `strata check SCRIPT` | Check a model written in the Strata language |
+| `strata compile SCRIPT` | Compile it, with its trained models, into a `.sco` file |
 | `strata show MODEL` | Validate and describe a compiled model |
 | `strata install FILE` | Install a compiled model |
 
 To compile and install a model:
 
 ```sh
-strata compile day-1.toml --data trees=trees.txt --universe symbols.txt --through 2024-06-28
+strata check day-1.strata
+strata compile day-1.strata
 strata show day-1.sco
 strata install day-1.sco
 ```
@@ -104,6 +106,31 @@ use = "alpaca"
 
 [limits]
 max_drawdown = 0.15
+```
+
+Models with many inputs and layers, or with trained models, can be written in the [Strata language](docs/language.md).
+They are checked and compiled before they run:
+
+```python
+# trend.strata
+model(
+    name="trend",
+    decide="daily at close+5m",
+    universe=["AAPL", "AMZN", "GOOG", "MSFT", "NVDA", "SPY"],
+    through="2019-12-31",
+)
+
+bars = pipe("close", per="symbol", every="1D", gaps="keep")
+index = group("SPY")
+
+
+def trend(returns, fast=20, slow=120):
+    return rolling_mean(returns, fast) - rolling_mean(returns, slow)
+
+
+r1 = change(bars.close, 1)
+score = first(trend(r1) / rolling_std(r1, 60), 0)
+output(weights=long_short(score, 0.2, among=not index))
 ```
 
 More examples are in [`examples/`](examples).
