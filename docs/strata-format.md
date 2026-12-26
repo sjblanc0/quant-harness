@@ -13,7 +13,8 @@ For a tutorial, see [Compiling models](compiling-models.md).
 
 ## Recipes
 
-A recipe is a TOML file, or a Python dictionary with the same structure.
+A recipe is a TOML file, or a Python dictionary with the same structure. Models can also be written in the
+[Strata language](language.md), which the compiler translates to a recipe.
 
 ```toml
 name = "day-1"
@@ -228,7 +229,9 @@ weights = "book"
 | `states` | Probability of one state of a hidden Markov model, given the last bars | `data`, `state`, `history` |
 | `custom` | Result of your own code. See [Custom layers](#custom-layers) | `data`, `history` |
 
-If `data` lists several models, their predictions are averaged.
+If `data` lists several models, their predictions are averaged. The names of the inputs, without the pipe, must
+be the features used in training. If they differ, `features` lists the names used in training, in the order
+of `of`.
 
 **Portfolio**
 

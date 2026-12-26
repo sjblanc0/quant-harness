@@ -636,8 +636,14 @@ PASS_ON = {
 
 @app.command(**PASS_ON)
 def compile(ctx: typer.Context) -> None:
-    """Compile a recipe and its trained data into a .sco file."""
+    """Compile a script or a recipe, with its trained data, into a .sco file."""
     _compiler("compile", ctx.args)
+
+
+@app.command(**PASS_ON)
+def check(ctx: typer.Context) -> None:
+    """Check the syntax and types of a script without compiling it."""
+    _compiler("check", ctx.args)
 
 
 @app.command(**PASS_ON)

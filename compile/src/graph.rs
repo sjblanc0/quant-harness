@@ -349,6 +349,11 @@ pub fn check(
             let word = if kind.trained { "needs" } else { "does not take" };
             note(&place, format!("{} {word} data", kind.name));
         }
+        if let Some(features) = &layer.features {
+            if !kind.trained || features.len() != of.len() {
+                note(&place, "features names the inputs of trained data, one by one".into());
+            }
+        }
         for file in files {
             data.insert(file);
             match trained.get(file) {
@@ -362,7 +367,8 @@ pub fn check(
                     ),
                 ),
                 Some(given) => {
-                    if let Err(e) = given.fits(of) {
+                    let features = layer.features.as_deref().unwrap_or(of);
+                    if let Err(e) = given.fits(features) {
                         note(&place, e);
                     }
                     if let Data::States(states) = given {
@@ -677,7 +683,7 @@ fn flow(
         if (settings.lookback() > 0 || kind.takes == Takes::Field) && pipe.is_none() {
             let why = if same {
                 "but its input only has a newest value (layers that compare symbols have more \
-                 if their pipe has gaps = \"keep\")"
+                 if their pipe has gaps = \"keep\"; what combines the memory with a pipe never has)"
             } else {
                 "so all of its inputs have to come from the same pipe, or from pipes with equal \
                  bars and gaps = \"keep\""
@@ -687,7 +693,7 @@ fn flow(
         if kind.blanks == Blanks::Refuse && blank {
             note(format!(
                 "{} cannot take missing values, and a pipe with if_missing = \"blank\" or the \
-                 memory reaches it",
+                 memory reaches it; first(x, 0) in a formula replaces them",
                 kind.name
             ));
         }
@@ -711,7 +717,10 @@ fn flow(
             Gives::Factors => Some(Wants::Factors),
             _ => None,
         };
-        let blank = blank && kind.blanks == Blanks::Pass;
+        let blank = match kind.name {
+            "formula" => settings.formula().can_be_missing(&|i| inputs[i].blank),
+            _ => blank && kind.blanks == Blanks::Pass,
+        };
         let same_bars = pipe.is_some() && main.same_bars;
         let steps = !kind.newest_only && (same_bars || !kind.needs_same_bars);
         let pipe = pipe.filter(|_| steps);

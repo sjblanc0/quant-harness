@@ -495,11 +495,6 @@ fn mistakes_with_memory_are_explained() {
         ),
         ("\"memory.rest\"", "\"memory.rst\"", "nothing is saved as \"memory.rst\""),
         ("[memory]", "[memory]\nmore = { layer = \"top\", per = \"symbol\" }", "no layer uses it"),
-        (
-            "type = \"weights\", of = \"third\"",
-            "type = \"long_short\", fraction = 0.4, of = \"third\"",
-            "or the memory reaches it",
-        ),
         ("[layers]", "[layers]\nmemory = { type = \"log\", of = \"p.x\" }", "the name is reserved"),
         (
             r#"{ type = "formula", of = "hold", value = "hold / 3" }"#,
@@ -510,6 +505,35 @@ fn mistakes_with_memory_are_explained() {
         assert!(STOP.contains(old), "{old}");
         let found = three(&STOP.replacen(old, new, 1)).unwrap_err();
         assert!(found.contains(message), "{new}: {found}");
+    }
+}
+
+#[test]
+fn formulas_that_replace_missing_values_can_go_into_a_portfolio() {
+    let with = |formula: &str| {
+        three(&format!(
+            "memory.v = {{ layer = \"v\", per = \"symbol\", start = 0 }}\n[layers]\n\
+             v = {{ type = \"formula\", of = [\"p.x\", \"memory.v\"], value = \"{formula}\" }}\n\
+             w = {{ type = \"long_short\", of = \"v\", fraction = 0.4 }}\n"
+        ))
+    };
+    for formula in [
+        "first(p.x, memory.v, 0)",
+        "p.x > memory.v",
+        "missing(p.x) + missing(memory.v)",
+        "2 * sum(p.x, memory.v, 1)",
+        "count(p.x, memory.v)",
+    ] {
+        assert!(with(formula).is_ok(), "{formula}");
+    }
+    for formula in [
+        "first(p.x, memory.v)",
+        "first(p.x, 0) + memory.v",
+        "first(memory.v, 0) + p.x",
+        "if(p.x > 0, memory.v, 0)",
+        "first(p.x, memory.v, nan)",
+    ] {
+        assert!(with(formula).unwrap_err().contains("or the memory reaches it"), "{formula}");
     }
 }
 
