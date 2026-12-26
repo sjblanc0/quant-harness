@@ -1,5 +1,7 @@
 """Recorded decisions: complete, limited in number, and the same when they run again."""
 
+import tomllib
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -127,7 +129,7 @@ output.weights = "w"
     x[50:58, 1] = np.nan  # its last four bars go further back
     view = {"p": {"x": x, "session": np.arange(60) // 10}}
     for text, rows in ((recipe, 30), (short, 12)):
-        model = strata.build(text, universe=["A", "B", "C"], through="2024-06-28")
+        model = strata.build(tomllib.loads(text), universe=["A", "B", "C"], through="2024-06-28")
         kept, _ = unpack(Recording(model.to_bytes(), view).pack())
         assert len(kept["p"]["x"]) == rows
         for name, values in model.layers(view).items():

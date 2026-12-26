@@ -113,6 +113,12 @@ pub struct Checked {
     places: BTreeMap<String, At>,
 }
 
+/// The function that makes a type of layer, if there is one.
+pub(crate) fn called(kind: &'static str) -> Option<&'static str> {
+    let name = functions::called(kind);
+    functions::layer(name).map(|_| name)
+}
+
 /// The names that have a meaning of their own in a script.
 pub fn words() -> Vec<&'static str> {
     functions::words()

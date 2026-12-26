@@ -1,10 +1,9 @@
 //! Strata: layered trading models as one checked binary file.
 //!
-//! [`build`] turns a recipe and trained data into a [`Model`], [`Model::to_bytes`] and
-//! [`Model::from_bytes`] move it to and from a file. Reading repeats every check that building
+//! [`check`] reads a script and [`Checked::build`] makes it a [`Model`], as [`build`] does with a
+//! recipe. [`Model::to_bytes`] and [`Model::from_bytes`] move it to and from a file. Reading repeats every check that building
 //! makes, so a file that could not have been compiled cannot be loaded either.
 
-mod blocks;
 mod bytes;
 mod cli;
 mod construct;
@@ -28,10 +27,6 @@ mod units;
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::{fmt, fs, process};
-
-use serde::de::DeserializeOwned;
-use serde::Deserialize;
-use serde_json::Value;
 
 pub use cli::{cli, cli_with, summary, Order, Said};
 pub use custom::Custom;
@@ -70,12 +65,13 @@ impl From<String> for Problems {
 
 pub type Result<T> = std::result::Result<T, Problems>;
 
-/// The name and meaning of every layer type.
+/// The name and meaning of every function that makes a layer.
 pub fn layer_types() -> impl Iterator<Item = (&'static str, &'static str)> {
-    layers::KINDS.iter().map(|k| (k.name, k.about))
+    let name = |k: &layers::Kind| language::called(k.name);
+    layers::KINDS.iter().filter_map(move |k| Some((name(k)?, k.about)))
 }
 
-/// Compile a recipe, written in TOML or as JSON. `data` holds what its layers were trained to, by
+/// Compile a recipe, written as JSON. `data` holds what its layers were trained to, by
 /// name: LightGBM model text, a linear model or states as JSON, an ONNX network, or WebAssembly.
 pub fn build(
     recipe: &str,
@@ -103,7 +99,8 @@ pub fn build_with(
     through: &str,
     widths: &Widths,
 ) -> Result<Model> {
-    let mut recipe = read(recipe)?;
+    let mut recipe: Recipe =
+        serde_json::from_str(recipe).map_err(|e| Problems::from(format!("recipe: {e}")))?;
     if let Some(name) = widths.layers.keys().find(|name| !recipe.layers.contains_key(*name)) {
         return Err(format!("width: there is no layer {name:?}").into());
     }
@@ -132,40 +129,6 @@ pub fn build_with(
         }
     }
     Ok(model)
-}
-
-fn read(recipe: &str) -> Result<Recipe> {
-    let plain: Value = parse(recipe)?;
-    if !blocks::used(&plain) {
-        return parse(recipe); // again, because a problem then has a line
-    }
-    let recipe = blocks::expand(plain)?;
-    let layers = recipe["layers"].as_object().into_iter().flatten();
-    let wrong = layers.filter_map(|(name, layer)| {
-        let problem = Layer::deserialize(layer).err()?;
-        Some(format!("layer {name:?}: {problem}"))
-    });
-    let wrong: Vec<String> = wrong.collect();
-    if !wrong.is_empty() {
-        return Err(Problems(wrong));
-    }
-    serde_json::from_value(recipe).map_err(|e| format!("recipe: {e}").into())
-}
-
-/// A recipe as JSON, with the layers of its blocks in their place.
-pub fn expand(recipe: &str) -> Result<String> {
-    Ok(serde_json::to_string(&read(recipe)?).expect("a recipe is always valid JSON"))
-}
-
-fn parse<T: DeserializeOwned>(recipe: &str) -> Result<T> {
-    if recipe.trim_start().starts_with('{') {
-        return serde_json::from_str(recipe).map_err(|e| format!("recipe: {e}").into());
-    }
-    toml::from_str(recipe).map_err(|e| {
-        let line = e.span().map(|at| recipe[..at.start].matches('\n').count() + 1);
-        let place = line.map_or("recipe".to_string(), |line| format!("recipe, line {line}"));
-        Problems::from(format!("{place}: {}", e.message().replace('\n', ", ")))
-    })
 }
 
 /// Write a file in one step, so nobody ever reads half a model.

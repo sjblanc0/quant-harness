@@ -2,6 +2,7 @@
 
 import shutil
 import subprocess
+import tomllib
 from pathlib import Path
 
 import numpy as np
@@ -61,7 +62,10 @@ def test_the_example(code):
     prices[-1] = [101.0, 99.0, np.nan]
     given = {"p": {"price": prices}}
     model = strata.build(
-        RECIPE, universe=["AAA", "BBB", "CCC"], through="2024-06-28", data={"kalman": code}
+        tomllib.loads(RECIPE),
+        universe=["AAA", "BBB", "CCC"],
+        through="2024-06-28",
+        data={"kalman": code},
     )
     wanted = [filtered(prices[-40:, i]) for i in range(3)]
     found = strata.from_bytes(model.to_bytes()).layers(given)["level"]

@@ -3,7 +3,10 @@
 use std::collections::BTreeMap;
 
 use serde_json::Value;
-use strata::{build, build_with, Feed, Forest, Memory, Model, Outcome, Widths};
+use strata::{Feed, Forest, Memory, Model, Outcome, Widths};
+
+mod common;
+use common::{build, build_with};
 
 const NAN: f64 = f64::NAN;
 

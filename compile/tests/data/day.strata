@@ -1,0 +1,17 @@
+"""The same model as day.toml."""
+
+from training import trees
+
+model(name="day-1", decide="every 30m from open+6m")
+
+bars = pipe("close", "volume", per="symbol", every="1m")
+quotes = pipe("bid", "ask", per="symbol", every="1m", if_missing="skip_symbol")
+
+r5 = change(bars.close, 5)
+r30 = change(bars.close, 30)
+wild = rolling_std(r5, 20)
+volume = log1p(bars.volume)
+rank5 = rank(r5)
+spread = spread_bps(quotes)
+score = trees(r5, r30, wild, volume, rank5, spread)
+output(weights=long_short(score, 0.2))

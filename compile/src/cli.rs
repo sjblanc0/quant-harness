@@ -20,9 +20,9 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Compile a script, or a recipe in TOML, with its trained data into one .sco file.
+    /// Compile a script, with its trained data, into one .sco file.
     Compile {
-        /// NAME.strata, or NAME.toml.
+        /// NAME.strata
         file: PathBuf,
         /// What a layer was trained to: LightGBM text, a linear model as JSON, or an ONNX network.
         /// Repeat for more.
@@ -35,7 +35,7 @@ enum Command {
         #[arg(long)]
         through: Option<String>,
         /// Round results to 32 bits: of every layer (32), or of one (NAME=32). Repeat for more.
-        /// Without it they keep what the recipe says, or 64.
+        /// Without it they keep what the script says, or 64.
         #[arg(long, value_name = "[LAYER=]BITS")]
         width: Vec<String>,
         /// Where to write it; NAME.sco here by default, with the name of the model.
@@ -47,7 +47,7 @@ enum Command {
         /// NAME.strata
         file: PathBuf,
     },
-    /// List the layer types a recipe can use.
+    /// List the functions that make layers.
     Layers,
     /// Print the built-in names of scripts for editors: save it as __builtins__.pyi.
     Stubs,
@@ -121,13 +121,8 @@ fn run(command: Command, build: Build) -> Result<String, Box<dyn Error>> {
             let split = |text: String| text.split_whitespace().map(String::from).collect();
             let symbols = universe.map(|path| read(&path)).transpose()?.map(split);
             let widths = read_widths(&width)?;
-            let model = if is_script(&file) {
-                build(Order { file, data: files, universe: symbols, through, widths })?
-            } else {
-                let symbols = symbols.ok_or("a recipe needs --universe FILE")?;
-                let through = through.ok_or("a recipe needs --through YYYY-MM-DD")?;
-                crate::build_with(&read(&file)?, &files, symbols, &through, &widths)?
-            };
+            only_scripts(&file)?;
+            let model = build(Order { file, data: files, universe: symbols, through, widths })?;
             let name = &model.recipe().name;
             let out = match out {
                 Some(out) => out,
@@ -139,9 +134,7 @@ fn run(command: Command, build: Build) -> Result<String, Box<dyn Error>> {
             writeln!(said, "wrote   {}", out.display())?;
         }
         Command::Check { file } => {
-            if !is_script(&file) {
-                return Err(format!("{}: only scripts can be checked", file.display()).into());
-            }
+            only_scripts(&file)?;
             said = about(&file, &read_script(&file, &Supply::default())?);
         }
         Command::Layers => {
@@ -163,8 +156,12 @@ fn run(command: Command, build: Build) -> Result<String, Box<dyn Error>> {
     Ok(said)
 }
 
-fn is_script(file: &Path) -> bool {
-    file.extension().is_some_and(|e| e == "strata")
+fn only_scripts(file: &Path) -> Result<(), String> {
+    match file.extension().and_then(|e| e.to_str()) {
+        Some("strata") => Ok(()),
+        Some("sco") => Err(format!("{}: this is compiled already", file.display())),
+        _ => Err(format!("{}: models are written in files that end in .strata", file.display())),
+    }
 }
 
 fn build_script(order: Order) -> Result<Model, Box<dyn Error>> {

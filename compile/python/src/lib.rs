@@ -329,12 +329,6 @@ fn run_network(
     network.try_out(shape, &values, &mask).map_err(PyValueError::new_err)
 }
 
-/// A recipe as JSON, with the layers of its blocks in their place.
-#[pyfunction]
-fn expand(recipe: &str) -> PyResult<String> {
-    strata_core::expand(recipe).map_err(refuse)
-}
-
 /// The syntax tree of a script as JSON, for the tests that compare it with Python's.
 #[pyfunction]
 fn _syntax(script: &str) -> PyResult<String> {
@@ -348,7 +342,6 @@ fn _strata(m: &Bound<PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(kind_of, m)?)?;
     m.add_function(wrap_pyfunction!(words, m)?)?;
     m.add_function(wrap_pyfunction!(build, m)?)?;
-    m.add_function(wrap_pyfunction!(expand, m)?)?;
     m.add_function(wrap_pyfunction!(cli, m)?)?;
     m.add_function(wrap_pyfunction!(_syntax, m)?)?;
     m.add_function(wrap_pyfunction!(load, m)?)?;

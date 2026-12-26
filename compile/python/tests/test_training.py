@@ -66,8 +66,11 @@ def test_what_cannot_be_compiled():
         compile(recipe(type="linear"), [1, 2])
     with pytest.raises(ValueError, match='layer of type "linear", not "trees"'):
         compile(recipe(type="trees"), strata.linear(["a", "b", "c"], [1, 2, 3]))
-    with pytest.raises(ValueError, match="recipe, line 1"):
-        strata.build("name = ", universe=SYMBOLS, through="2024-06-28")
+    with pytest.raises(ValueError, match="recipe: missing field"):
+        strata.build({"name": "m"}, universe=SYMBOLS, through="2024-06-28")
+    for toml in ("name = 'm'", "day.toml", Path("day.toml")):
+        with pytest.raises(ValueError, match="end in .strata"):
+            strata.build(toml, universe=SYMBOLS, through="2024-06-28")
 
 
 def networks():

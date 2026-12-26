@@ -44,7 +44,7 @@ book = { type = "long_short", of = "all", fraction = 0.34 }
 [output]
 weights = "book"
 """
-MODEL = strata.build(RECIPE, universe=SYMBOLS, through="2024-01-31")
+MODEL = strata.build(tomllib.loads(RECIPE), universe=SYMBOLS, through="2024-01-31")
 NOW = pd.Timestamp("2024-06-03 15:00", tz="UTC")  # 11:00 in New York, a Monday
 
 
@@ -152,7 +152,7 @@ def test_the_last_correction_wins_but_not_over_a_newer_value():
 
 def test_reports_are_the_bars_of_an_irregular_pipe():
     model = strata.build(
-        """
+        tomllib.loads("""
 name = "m"
 decide = "daily at close+5m"
 [pipes.reports]
@@ -177,7 +177,7 @@ of = ["now.days", "reports.time"]
 value = "now.days - reports.time"
 [output]
 weights = "book"
-""",
+"""),
         universe=SYMBOLS,
         through="2024-01-31",
     )
@@ -262,7 +262,7 @@ def test_bars_outside_the_session_and_unknown_symbols_are_dropped():
 
 def test_half_days_and_daily_bars():
     recipe = RECIPE.replace('"5m"', '"1D"').replace("sessions = 2", "sessions = 1")
-    model = strata.build(recipe, universe=SYMBOLS, through="2024-01-31")
+    model = strata.build(tomllib.loads(recipe), universe=SYMBOLS, through="2024-01-31")
     feeds = {k: Connection(Synthetic("1D")) for k in ("bars", "quotes")}
     pipes = Pipes(json.loads(model.describe()), {**feeds, "filings": Connection(filings())}, CAL)
     early = pd.Timestamp("2024-07-03 17:00", tz="UTC")  # closes at 13:00
@@ -282,7 +282,7 @@ layers.gap = { type = "ratio", of = ["bars.close", "index.level"] }
 layers.book = { type = "long_short", of = "gap", fraction = 0.34 }
 output.weights = "book"
 """
-    model = strata.build(recipe, universe=SYMBOLS, through="2024-01-31")
+    model = strata.build(tomllib.loads(recipe), universe=SYMBOLS, through="2024-01-31")
     rows = bars()
     index = rows[rows["symbol"] == "AAA"].drop(columns="symbol")
     index.to_parquet(tmp_path / "index.parquet")
@@ -411,7 +411,7 @@ def test_the_guide_to_writing_a_feed_works(tmp_path, monkeypatch, capsys):
     Path("my_feeds.py").write_text(code)
     filings().rows.rename(columns={"book": "bvps"}).to_csv("filings.csv", index=False)
     model = strata.build(
-        """
+        tomllib.loads("""
 name = "m"
 decide = "daily at close+5m"
 pipes.bars = { fields = ["close"], per = "symbol", every = "1D" }
@@ -419,7 +419,7 @@ pipes.fundamentals = { fields = ["book_value"], per = "symbol", every = "irregul
 layers.value = { type = "ratio", of = ["fundamentals.book_value", "bars.close"] }
 layers.book = { type = "long_short", of = "value", fraction = 0.34 }
 output.weights = "book"
-""",
+"""),
         universe=SYMBOLS,
         through="2024-01-31",
     )
