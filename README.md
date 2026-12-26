@@ -1,26 +1,82 @@
 # strata-harness
 
+**A trading harness and compiled strategy format.**
+
 [![CI](https://github.com/sjblanc0/strata-harness/actions/workflows/ci.yml/badge.svg)](https://github.com/sjblanc0/strata-harness/actions/workflows/ci.yml)
 
-strata-harness runs trading models on a schedule. The same model code is used for backtesting, paper
-trading and live trading.
+Strategies are written as scripts and compiled into a single file. The harness runs that file on a schedule, in backtests,
+paper trading and live trading.
+
+```python
+# trend.strata
+model(
+    name="trend",
+    decide="daily at close+5m",
+    universe=["AAPL", "AMZN", "GOOG", "MSFT", "NVDA", "SPY"],
+    through="2019-12-31",
+)
+
+bars = pipe("close", per="symbol", every="1D", gaps="keep")
+index = group("SPY")
+
+
+def trend(returns, fast=20, slow=120):
+    return rolling_mean(returns, fast) - rolling_mean(returns, slow)
+
+
+r1 = change(bars.close, 1)
+score = first(trend(r1) / rolling_std(r1, 60), 0)
+output(weights=long_short(score, 0.2, among=not index))
+```
+
+```sh
+strata compile trend.strata   # writes trend.sco
+strata install trend.sco      # makes it available to the harness
+```
+
+## Why Strata
+
+- **The same file everywhere.** Backtests, paper trading and live trading run the same compiled file, on the same
+  schedule.
+- **Self-contained.** A `.sco` file contains the inputs, calculations, schedule, symbols and trained
+  models. The harness runs it without the project or the libraries that produced it.
+- **Checked when compiled.** The compiler checks every value and points to the line and column of each
+  problem.
+- **Trained models included.** Use LightGBM, PyTorch, linear models or WebAssembly in a script, or write the whole strategy
+  as a Python class.
+- **Risk limits.** Exposure, position and drawdown limits are enforced before an order is sent.
+
+## Dashboard
+
+The harness serves a local dashboard with every deployment, its performance and its next decision:
 
 ![Web dashboard showing synthetic data](docs/overview.png)
 
 ## Features
 
-- Exchange-calendar scheduling, including holidays, half days and daylight saving time
-- Backtests that replay the live schedule, reported at 1x and 2x costs
+**Strategies**
+
+- [Strata](docs/language.md), a small language with Python's syntax, and a [library of functions](docs/functions.md) for
+  time series, rankings, risk models and portfolio construction
+- Memory between decisions, for smoothing, holding rules and strategies that react to their own results
+- Scheduled retraining by a command of your own, with versions and rollback
+
+**Backtesting**
+
+- Replays of the live schedule, reported at 1x and 2x costs
+- Saved results, compared in the dashboard
+
+**Trading**
+
+- Scheduling by exchange calendar, including holidays, half days and daylight saving time
 - Paper and live trading through Alpaca, or a built-in simulated broker
 - Market, limit, auction and sliced orders, with fills compared to the price at the decision
-- Desktop notifications, and an interface for other channels
-- Backtests of any `.sco` file, saved and compared in the dashboard
+- Desktop notifications
+
+**Data and extensions**
+
 - Collection of all input data, within a configurable storage limit
-- Scheduled retraining on that data by a command of your own, with versions and rollback
-- Exposure, position and drawdown limits, enforced before orders are sent
-- [Strata](docs/language.md), a small language for models that compiles to a single file, with trained models included
-- Pluggable data sources, feeds, brokers and trainers
-- A command-line interface and a local web dashboard
+- Interfaces for your own data sources, feeds, brokers, trainers and notification channels
 
 ## Installation
 
@@ -77,9 +133,9 @@ strata install day-1.sco
 
 See the [command-line reference](docs/cli.md) for all commands and options.
 
-## Example
+## Python models
 
-A model is a Python class that returns target weights:
+A strategy can also be a Python class that returns target weights:
 
 ```python
 from strata_harness import Model, monthly
@@ -106,31 +162,6 @@ use = "alpaca"
 
 [limits]
 max_drawdown = 0.15
-```
-
-Models with many inputs and layers, or with trained models, can be written in the [Strata language](docs/language.md).
-They are checked and compiled before they run:
-
-```python
-# trend.strata
-model(
-    name="trend",
-    decide="daily at close+5m",
-    universe=["AAPL", "AMZN", "GOOG", "MSFT", "NVDA", "SPY"],
-    through="2019-12-31",
-)
-
-bars = pipe("close", per="symbol", every="1D", gaps="keep")
-index = group("SPY")
-
-
-def trend(returns, fast=20, slow=120):
-    return rolling_mean(returns, fast) - rolling_mean(returns, slow)
-
-
-r1 = change(bars.close, 1)
-score = first(trend(r1) / rolling_std(r1, 60), 0)
-output(weights=long_short(score, 0.2, among=not index))
 ```
 
 More examples are in [`examples/`](examples).

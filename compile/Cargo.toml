@@ -7,7 +7,7 @@ name = "strata-compile"
 version = "0.1.0"
 edition = "2021"
 rust-version = "1.91"
-description = "Compiler and file format for layered trading models."
+description = "Compiler and runtime for Strata, a language and compiled format for trading strategies."
 license = "GPL-3.0-or-later"
 publish = false
 
