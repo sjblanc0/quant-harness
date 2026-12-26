@@ -23,7 +23,7 @@ changed.
 
 ### `strata compile RECIPE`
 
-Compile a [recipe](strata-format.md#recipes) into a `.strata` file.
+Compile a [recipe](strata-format.md#recipes) into a `.sco` file.
 
 | Option | Description |
 |---|---|
@@ -31,7 +31,7 @@ Compile a [recipe](strata-format.md#recipes) into a `.strata` file.
 | `--through DATE` | Last day of training data, as `YYYY-MM-DD`. Required |
 | `--data NAME=FILE` | [Trained data](strata-format.md#trained-data) for a layer. Repeatable |
 | `--width [LAYER=]BITS` | [Numeric width](strata-format.md#numeric-width), 32 or 64. Repeatable |
-| `-o`, `--out FILE` | Output file. Default: the recipe name with the extension `.strata` |
+| `-o`, `--out FILE` | Output file. Default: the recipe name with the extension `.sco` |
 
 ### `strata layers`
 
@@ -60,7 +60,7 @@ of the same name is replaced.
 
 | Option | Description |
 |---|---|
-| `-o`, `--out FILE` | Output file. Default: `NAME.strata` |
+| `-o`, `--out FILE` | Output file. Default: `NAME.sco` |
 | `--inputs DIR` | Do not train. Write the data and settings that a training gets to a new directory |
 
 ### `strata data`
@@ -94,7 +94,7 @@ List installed models.
 | `--start DATE` | `2015-01-01` | First day |
 | `--end DATE` | yesterday | Last day |
 | `--by PERIOD` | `year` | Breakdown by `year`, `quarter`, `month` or `week` |
-| `--model FILE` | the deployment's | Another `.strata` file to use |
+| `--model FILE` | the deployment's | Another `.sco` file to use |
 | `--collected` | off | Use the [collected data](collected-data.md) instead of the feeds |
 | `--execution STYLE` | the deployment's | Another [style of execution](execution.md), with its default settings |
 | `--note TEXT` | none | Remark saved with the result |

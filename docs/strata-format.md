@@ -1,7 +1,7 @@
 # Strata format
 
 Strata is a binary format for layered trading models. A model is written as a recipe of pipes and
-layers, and compiled together with its trained data into a `.strata` file.
+layers, and compiled together with its trained data into a `.sco` file.
 
 ```
 feeds                   pipes         layers                          output
@@ -554,7 +554,7 @@ Blocks that a recipe does not use are ignored.
 ## Custom layers
 
 If no combination of layers can express a calculation, a recipe can include your own code, compiled to
-[WebAssembly](https://webassembly.org). It is stored in the `.strata` file like trained data, so the model stays a
+[WebAssembly](https://webassembly.org). It is stored in the `.sco` file like trained data, so the model stays a
 single file that runs anywhere.
 
 ```toml
@@ -707,7 +707,7 @@ from each pipe and the layers that depend on it. `strata show` prints this infor
 ```python
 import strata
 
-model = strata.load("day.strata")
+model = strata.load("day.sco")
 weights = model.run(
     {"bars": {"close": close, "volume": volume}, "quotes": {"bid": bid, "ask": ask}}
 )
@@ -739,12 +739,15 @@ for pipes in days:
 | Header | Magic bytes, format version, length and SHA-256 checksum |
 | Body (compressed) | Recipe, training date, symbols, execution plan and trained data |
 
+The extension `.sco` stands for Strata compiled object. Compiled files from before this extension was introduced end in
+`.strata`; rename them, or compile the model again.
+
 The byte layout is documented in [`file.rs`](../compile/src/file.rs). Compilation is deterministic: the
 same input produces the same bytes. All compiler checks are repeated when a file is loaded.
 
 ### Security
 
-Loading a `.strata` file never runs native code. [Custom layers](#custom-layers) are interpreted, and can only
+Loading a `.sco` file never runs native code. [Custom layers](#custom-layers) are interpreted, and can only
 turn numbers into numbers. To see whether a file has any, use `strata show`.
 
 A file is not encrypted: anyone with access to a file can read

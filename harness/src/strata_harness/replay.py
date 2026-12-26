@@ -1,4 +1,4 @@
-"""Recorded decisions of ``.strata`` models: what each one saw, and running it again."""
+"""Recorded decisions of ``.sco`` models: what each one saw, and running it again."""
 
 from __future__ import annotations
 

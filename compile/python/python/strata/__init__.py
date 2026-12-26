@@ -1,7 +1,7 @@
 """Layered trading models as one checked binary file.
 
 ``build`` compiles a recipe and whatever its layers were trained to, straight from memory.
-``Model.save`` writes the ``.strata`` file that the harness runs.
+``Model.save`` writes the ``.sco`` file that the harness runs.
 """
 
 from __future__ import annotations

@@ -16,7 +16,7 @@ low costs does not survive that comparison.
 
 | Option | Description |
 |---|---|
-| `--model FILE` | Use another `.strata` file with the feeds and settings of the deployment, such as a newly trained one |
+| `--model FILE` | Use another `.sco` file with the feeds and settings of the deployment, such as a newly trained one |
 | `--collected` | Use the [collected data](collected-data.md) instead of the feeds. This is faster and works offline |
 | `--note TEXT` | A remark to tell results apart |
 
@@ -79,7 +79,7 @@ import strata
 from strata_harness import Costs, save_backtest, simulate
 
 result = simulate(
-    strata.load("day-1.strata"),
+    strata.load("day-1.sco"),
     {"bars": bars},  # by pipe: time, symbol and the fields
     "2020-01-01",
     "2024-06-28",

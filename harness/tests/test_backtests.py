@@ -76,8 +76,8 @@ def desk(tmp_path, monkeypatch):
 
 
 def deploy(desk, recipe=PLAIN, extra="", name="m"):
-    build(recipe).save(desk.root / f"{name}.strata")
-    write(desk.root / "deployments" / f"{name}.toml", f'model = "{name}.strata"\n{extra}')
+    build(recipe).save(desk.root / f"{name}.sco")
+    write(desk.root / "deployments" / f"{name}.toml", f'model = "{name}.sco"\n{extra}')
     return desk.deployment(name)
 
 
@@ -95,7 +95,7 @@ def test_a_backtest_is_kept_and_listed(desk):
     said = run("backtest", "m", "--note", "as it was", *options).output
     (about,) = desk.runs().list()
     assert about["id"] in said and about["note"] == "as it was"
-    assert (about["start"], about["end"]) == DATES and about["model"] == "m.strata"
+    assert (about["start"], about["end"]) == DATES and about["model"] == "m.sco"
     runs = desk.runs()
     returns = runs.table(about["id"], "returns")
     assert len(returns) == about["metrics"]["days"] == 124
@@ -186,15 +186,15 @@ def test_another_file_and_collected_data(desk):
     run("collect", "m", "--since", "2023-10-01", "-w", desk.root)
     run("backtest", "m", *options)
     run("backtest", "m", "--collected", *options)
-    other = desk.root / "other.strata"
+    other = desk.root / "other.sco"
     build(PLAIN.replace("fraction = 0.25", "fraction = 0.5")).save(other)
     run("backtest", "m", "--model", other, *options)
     third, second, first = desk.runs().list()
     assert second["settings"]["collected"] is True
     returns = [desk.runs().table(r["id"], "returns") for r in (first, second, third)]
     pd.testing.assert_frame_equal(returns[0], returns[1])
-    assert not returns[0].equals(returns[2]) and third["model"].endswith("other.strata")
-    assert d.model == "m.strata"
+    assert not returns[0].equals(returns[2]) and third["model"].endswith("other.sco")
+    assert d.model == "m.sco"
 
 
 def test_prices_are_needed_to_trade():

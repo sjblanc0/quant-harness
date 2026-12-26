@@ -152,7 +152,7 @@ def test_the_guide_works(tmp_path, monkeypatch):
     done = {}
     for step in steps:
         exec(step, done)
-    assert strata.load("day-1.strata").name == "day-1"
+    assert strata.load("day-1.sco").name == "day-1"
 
     torch, _ = networks()
 

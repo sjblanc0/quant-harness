@@ -7,8 +7,8 @@
 | [Installation](installation.md) | Install for a user or as a system service |
 | [Getting started](getting-started.md) | Run the example workspace |
 | [Writing models](writing-models.md) | Implement, backtest and deploy a Python model |
-| [Compiling models](compiling-models.md) | Export a trained model to a `.strata` file |
-| [Deploying Strata models](deploying-models.md) | Run a `.strata` file |
+| [Compiling models](compiling-models.md) | Export a trained model to a `.sco` file |
+| [Deploying Strata models](deploying-models.md) | Run a `.sco` file |
 | [Order execution](execution.md) | Limit orders, auctions, slices, and closing positions |
 | [Notifications](notifications.md) | Be told when a deployment needs attention |
 | [Backtesting](backtesting.md) | Test models on history, and compare the results |

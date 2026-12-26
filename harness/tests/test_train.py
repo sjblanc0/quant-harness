@@ -51,7 +51,7 @@ def at(text):
     return pd.Timestamp(text, tz="UTC")
 
 
-def compiled(root, through="2024-05-31", weight=-1.0, name="m.strata"):
+def compiled(root, through="2024-05-31", weight=-1.0, name="m.sco"):
     data = {"score": strata.linear(["r"], [weight])}
     strata.build(RECIPE, universe=SYMBOLS, through=through, data=data).save(root / name)
 
@@ -72,7 +72,7 @@ def deploy(desk, extra="", script=None, when="daily at close+2h"):
         write(desk.root / "train.py", textwrap.dedent(script))
     write(
         desk.root / "deployments" / "m.toml",
-        f'model = "m.strata"\n[feeds.bars]\nuse = "synthetic"\nfields = {{ price = \'close\' }}\n'
+        f'model = "m.sco"\n[feeds.bars]\nuse = "synthetic"\nfields = {{ price = \'close\' }}\n'
         f"[refit]\nrun = '{sys.executable} train.py'\nwhen = \"{when}\"\n{extra}",
     )
     return desk.deployment("m")
@@ -132,7 +132,7 @@ def test_a_new_file_comes_before_what_was_trained(desk):
     [
         ("print('not enough data yet')", "done", "the training left no new model"),
         ("raise ValueError('it did not converge')", "failed", "it did not converge"),
-        ("import strata; j = strata.job(); (j._folder / 'new.strata').write_text('x')",
+        ("import strata; j = strata.job(); (j._folder / 'new.sco').write_text('x')",
          "failed", "ValueError"),
         ("import strata; j = strata.job(); m = j.current()\n"
          "import json; r = json.loads(m.describe())['recipe']\n"
@@ -190,7 +190,7 @@ def test_a_backtest_trains_as_it_would_have(desk):
 
 def test_training_by_hand(desk):
     deploy(desk, script=TRAIN + "\nprint('hello')")
-    out = desk.root / "new.strata"
+    out = desk.root / "new.sco"
     assert "trained through" in run("train", "m", "-o", out, "-w", desk.root).output
     assert strata.load(out).through > "2024-05-31"
     inputs = desk.root / "inputs"
@@ -207,7 +207,7 @@ def test_training_by_hand(desk):
         job.read("bars", ["close"])
     with pytest.raises(ConfigError, match="there already"):
         run("train", "m", "--inputs", inputs, "-w", desk.root)
-    write(desk.root / "deployments" / "m.toml", 'model = "m.strata"\n')
+    write(desk.root / "deployments" / "m.toml", 'model = "m.sco"\n')
     with pytest.raises(ConfigError, match="no command"):
         run("train", "m", "-w", desk.root)
 
@@ -233,7 +233,7 @@ def test_what_a_job_says(desk):
     ],
 )
 def test_mistakes(desk, refit, message):
-    write(desk.root / "deployments" / "m.toml", f'model = "m.strata"\n[refit]\n{refit}\n')
+    write(desk.root / "deployments" / "m.toml", f'model = "m.sco"\n[refit]\n{refit}\n')
     with pytest.raises(ConfigError, match=message):
         desk.deployment("m").build_model()
 

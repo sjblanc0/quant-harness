@@ -95,7 +95,7 @@ from my_feeds import Filings
 
 from strata_harness import Calendar, Connection, Pipes, Synthetic
 
-model = strata.load("model.strata")
+model = strata.load("model.sco")
 feeds = {
     "bars": Connection(Synthetic("1D")),
     "fundamentals": Connection(Filings("filings.csv"), {"book_value": "bvps"}),

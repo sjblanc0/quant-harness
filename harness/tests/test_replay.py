@@ -33,7 +33,7 @@ def command(root, *words):
 def test_a_decision_comes_out_the_same_without_its_file_and_feeds(tmp_path, monkeypatch):
     publish(tmp_path)
     engine = trade(tmp_path)
-    (tmp_path / "models" / "m" / "2024-05-31.strata").unlink()
+    (tmp_path / "models" / "m" / "2024-05-31.sco").unlink()
     monkeypatch.setattr(Bars, "fetch", None)
     times = engine.store.recordings(engine.key)
     assert [t[11:16] for t in times] == ["15:30", "15:00", "14:30", "14:00"]

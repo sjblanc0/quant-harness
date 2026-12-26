@@ -423,7 +423,7 @@ output.weights = "book"
         universe=SYMBOLS,
         through="2024-01-31",
     )
-    model.save("model.strata")
+    model.save("model.sco")
 
     feeds = {"bars": {"use": "synthetic"}, **settings["feeds"]}
     deployment = Deployment("d", "x:Y", SYMBOLS, feeds=feeds, root=tmp_path)

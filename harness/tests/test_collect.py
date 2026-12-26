@@ -222,9 +222,9 @@ def desk(tmp_path, monkeypatch):
     root = tmp_path / "desk"
     for name, symbols in (("one", ["A", "B"]), ("two", ["B", "C"])):
         strata.build(RECIPE, universe=symbols, through="2024-05-31").save(
-            write(root / f"{name}.strata", "")
+            write(root / f"{name}.sco", "")
         )
-        write(root / "deployments" / f"{name}.toml", f'model = "{name}.strata"\n')
+        write(root / "deployments" / f"{name}.toml", f'model = "{name}.sco"\n')
     return Workspace(root)
 
 
@@ -260,7 +260,7 @@ def test_trouble_with_one_feed_does_not_keep_another(desk):
           "    def fetch(self, *a):\n        raise OSError('no connection')\n")  # fmt: skip
     with open(desk.root / "deployments" / "one.toml", "a") as more:
         more.write('[feeds.bars]\nuse = "broken:Feed"\n')
-    write(desk.root / "deployments" / "zero.toml", 'model = "gone.strata"\n')
+    write(desk.root / "deployments" / "zero.toml", 'model = "gone.sco"\n')
     c = Collector(desk, desk.deployments())
     c.run_due(at("2024-06-11 21:00"))
     problems = {d.about["use"]: d.about.get("problem") for d in desk.archive().datasets()}

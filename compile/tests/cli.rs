@@ -14,7 +14,7 @@ fn compiles_describes_and_explains() {
     let data = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/");
     std::fs::write(path("symbols"), "AAA BBB CCC").unwrap();
     let (recipe, trees) = (format!("{data}day.toml"), format!("trees={data}trees.txt"));
-    let (symbols, out) = (path("symbols"), path("day.strata"));
+    let (symbols, out) = (path("symbols"), path("day.sco"));
     let mut args = vec!["compile", &recipe, "--data", &trees, "--universe", &symbols];
     args.extend(["--through", "2024-06-28", "--out", &out]);
 
@@ -32,8 +32,10 @@ fn compiles_describes_and_explains() {
     std::fs::remove_dir_all(&folder).unwrap();
 
     assert!(run(&["layers"]).text.contains("rolling_mean"));
-    let missing = run(&["show", "/no/such.strata"]);
-    assert!(missing.code == 1 && missing.text.starts_with("error: /no/such.strata"));
+    let missing = run(&["show", "/no/such.sco"]);
+    assert!(missing.code == 1 && missing.text.starts_with("error: /no/such.sco"));
+    let script = run(&["show", &recipe]);
+    assert!(script.code == 1 && script.text.contains("run `strata compile` on it first"));
     let usage = run(&["compile"]);
     assert!(usage.code == 2 && usage.text.contains("strata compile"), "{}", usage.text);
     assert_eq!(run(&["--help"]).code, 0);

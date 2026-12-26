@@ -14,7 +14,7 @@ trading and live trading.
 - Paper and live trading through Alpaca, or a built-in simulated broker
 - Market, limit, auction and sliced orders, with fills compared to the price at the decision
 - Desktop notifications, and an interface for other channels
-- Backtests of any `.strata` file, saved and compared in the dashboard
+- Backtests of any `.sco` file, saved and compared in the dashboard
 - Collection of all input data, within a configurable storage limit
 - Scheduled retraining on that data by a command of your own, with versions and rollback
 - Exposure, position and drawdown limits, enforced before orders are sent
@@ -24,7 +24,7 @@ trading and live trading.
 
 ## Installation
 
-Requires Python 3.11 or later. Compiling and running `.strata` models also requires
+Requires Python 3.11 or later. Compiling and running `.sco` models also requires
 [Rust](https://rustup.rs) at install time.
 
 ```sh
@@ -61,7 +61,7 @@ The daemon serves the dashboard at <http://127.0.0.1:8788>. Stop it with `strata
 | `strata up` | Start the daemon and the dashboard |
 | `strata status` | Show the state of each deployment |
 | `strata log NAME` | Show recent activity |
-| `strata compile RECIPE` | Compile a trained model into a `.strata` file |
+| `strata compile RECIPE` | Compile a trained model into a `.sco` file |
 | `strata show MODEL` | Validate and describe a compiled model |
 | `strata install FILE` | Install a compiled model |
 
@@ -69,8 +69,8 @@ To compile and install a model:
 
 ```sh
 strata compile day-1.toml --data trees=trees.txt --universe symbols.txt --through 2024-06-28
-strata show day-1.strata
-strata install day-1.strata
+strata show day-1.sco
+strata install day-1.sco
 ```
 
 See the [command-line reference](docs/cli.md) for all commands and options.

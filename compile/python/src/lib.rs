@@ -68,7 +68,7 @@ impl Model {
         self.0.to_bytes().into()
     }
 
-    /// Write a .strata file in one step, so nobody ever reads half a model.
+    /// Write a .sco file in one step, so nobody ever reads half a model.
     fn save(&self, path: PathBuf) -> PyResult<()> {
         strata_core::write(&path, &self.0.to_bytes()).map_err(PyOSError::new_err)
     }
@@ -180,7 +180,7 @@ fn cli(args: Vec<String>) -> (String, u8) {
     (said.text, said.code)
 }
 
-/// Read and check a .strata file.
+/// Read and check a .sco file.
 #[pyfunction]
 fn load(path: PathBuf) -> PyResult<Model> {
     let bytes =

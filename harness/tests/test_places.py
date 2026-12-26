@@ -65,7 +65,7 @@ def write(path, text):
 
 
 def compiled(folder, through="2024-05-31", name="day-1"):
-    path = folder / f"{name}-{through}.strata"
+    path = folder / f"{name}-{through}.sco"
     text = RECIPE.replace("day-1", name)
     strata.build(text, universe=["A", "B"], through=through).save(path)
     return path
@@ -75,8 +75,8 @@ def test_compile_is_part_of_the_same_command(home):
     recipe = write(home / "work" / "day.toml", RECIPE)
     symbols = write(home / "work" / "symbols.txt", "A B")
     how = ("compile", recipe, "--universe", symbols, "--through", "2024-05-31")
-    assert "wrote   day-1.strata" in run(*how).output
-    assert strata.load("day-1.strata").universe == ["A", "B"]
+    assert "wrote   day-1.sco" in run(*how).output
+    assert strata.load("day-1.sco").universe == ["A", "B"]
     assert "rolling_mean" in run("layers").output
     assert "strata compile" in run("compile", "--help").output
     wrong = run(*how, "--data", "nothing", ok=False)
@@ -86,7 +86,7 @@ def test_compile_is_part_of_the_same_command(home):
 def test_without_root_everything_is_your_own(home):
     file = compiled(home)
     assert "trained through 2024-05-31." in run("install", file).output.replace("\n", " ")
-    path = home / ".strata" / "models" / "day-1.strata"
+    path = home / ".strata" / "models" / "day-1.sco"
     assert path.read_bytes() == file.read_bytes()
     assert stat.S_IMODE(path.stat().st_mode) == 0o600
     write(home / ".strata" / "deployments" / "d.toml", 'model = "day-1"')
@@ -107,10 +107,10 @@ def test_a_newer_file_replaces_the_installed_one(home):
     said = run("install", compiled(home, "2024-06-28")).output.replace("\n", " ")
     assert "trained through 2024-06-28, replacing 2024-05-31" in said
     folder = home / ".strata" / "models"
-    assert [p.name for p in folder.iterdir()] == ["day-1.strata"]
+    assert [p.name for p in folder.iterdir()] == ["day-1.sco"]
     with pytest.raises(ConfigError):
-        run("install", write(home / "bad.strata", "not a model"))
-    assert strata.load(folder / "day-1.strata").through == "2024-06-28"
+        run("install", write(home / "bad.sco", "not a model"))
+    assert strata.load(folder / "day-1.sco").through == "2024-06-28"
     with pytest.raises(ConfigError, match="cannot be a name"):
         run("install", compiled(home), "--as", "../elsewhere")
 
@@ -119,12 +119,12 @@ def test_root_installs_for_everyone_and_a_user_can_have_their_own(home, monkeypa
     with monkeypatch.context() as as_root:
         as_root.setattr(os, "geteuid", lambda: 0)
         run("install", compiled(home))
-    everyone = home / "etc" / "models" / "day-1.strata"
+    everyone = home / "etc" / "models" / "day-1.sco"
     assert stat.S_IMODE(everyone.stat().st_mode) == 0o644
     mine = home / ".strata"
     assert installed.find("day-1", mine) == everyone
     run("install", compiled(home, "2024-06-28"))
-    assert installed.find("day-1", mine) == mine / "models" / "day-1.strata"
+    assert installed.find("day-1", mine) == mine / "models" / "day-1.sco"
     assert installed.find("day-1", home / "etc") == everyone  # the system ignores users
     assert [m.hidden for m in installed.installed(mine)] == [False, True]
     with pytest.raises(ConfigError, match="no model called 'other'"):

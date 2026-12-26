@@ -20,7 +20,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Check a recipe and write it, with its trained data, as one .strata file.
+    /// Check a recipe and write it, with its trained data, as one .sco file.
     Compile {
         recipe: PathBuf,
         /// What a layer was trained to: LightGBM text, a linear model as JSON, or an ONNX network.
@@ -37,13 +37,13 @@ enum Command {
         /// Without it they keep what the recipe says, or 64.
         #[arg(long, value_name = "[LAYER=]BITS")]
         width: Vec<String>,
-        /// Where to write it; NAME.strata here by default, with the recipe's name.
+        /// Where to write it; NAME.sco here by default, with the recipe's name.
         #[arg(short, long)]
         out: Option<PathBuf>,
     },
     /// List the layer types a recipe can use.
     Layers,
-    /// Check a .strata file and describe it.
+    /// Check a .sco file and describe it.
     Show {
         file: PathBuf,
         /// Print the whole description.
@@ -99,7 +99,7 @@ fn run(command: Command) -> Result<String, Box<dyn Error>> {
             let out = match out {
                 Some(out) => out,
                 None if name.contains(['/', '\\']) => return Err("say where with --out".into()),
-                None => format!("{name}.strata").into(),
+                None => format!("{name}.sco").into(),
             };
             crate::write(&out, &model.to_bytes())?;
             said = summary(&model);

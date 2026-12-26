@@ -67,7 +67,7 @@ class FeedInUse:
 @dataclass
 class Deployment:
     name: str
-    model: str  # "module:Class", an installed model, or a path: a .strata file or folder of them
+    model: str  # "module:Class", an installed model, or a path: a .sco file or folder of them
     symbols: list[str]  # in the file: a list, or the path of a text file
     mode: str = "paper"
     calendar: str = "XNYS"
@@ -405,7 +405,7 @@ def _model_path(model: str, root: Path) -> Path:
 
 
 def newest(model: str, root: Path) -> Any:
-    """What is in a .strata file, a folder of them, or an installed model."""
+    """What is in a .sco file, a folder of them, or an installed model."""
     path = _model_path(model, root)
     return _find(lambda: Versions(path).newest()[1])
 
