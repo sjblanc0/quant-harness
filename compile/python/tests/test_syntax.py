@@ -19,7 +19,7 @@ model(name="day-1", decide="daily at close+5m", universe=universe)  # a comment
 
 bars = pipe("close", "volume", per="symbol", every="1D", gaps="keep")
 
-def trend(returns: Symbols[float], fast: int = 20, slow: int = 6 * 20) -> Symbols[float]:
+def trend(returns, fast=20, slow=6 * 20):
     """How fast it rises."""
     quick = rolling_mean(returns, fast)
 
@@ -27,11 +27,12 @@ def trend(returns: Symbols[float], fast: int = 20, slow: int = 6 * 20) -> Symbol
     return quick - rolling_mean(
 returns, slow)
 
-def both(x: float) -> tuple[Symbols[float], Market[bool]]: return x, x > 1
+def plain(x, n=3, share=0.5): return x * n * share
+def both(x): return x, x > 1
 
 r1 = change(bars.close, 1)
 near, _ = both(trend(r1))
-liquid: Symbols[bool] = not hedges and bars.close * bars.volume > 1e7 or -x ** -2 < 1_000 <= .5
+liquid = not hedges and bars.close * bars.volume > 1e7 or -x ** -2 < 1_000 <= .5
 size = 1 / 3 if a else 2 if not b else \\
     3 % 2
 output(weights=long_short(near, fraction=0.1, among=liquid))
@@ -58,20 +59,18 @@ def expected(node):
             assert names[0].name != "*"
             return ["from", module, [[n.name, n.asname or n.name] for n in names]]
         case ast.Assign(targets=[ast.Tuple(elts=names)], value=value):
-            return ["=", [n.id for n in names], None, expected(value)]
+            return ["=", [n.id for n in names], expected(value)]
         case ast.Assign(targets=[ast.Name(id=name)], value=value):
-            return ["=", [name], None, expected(value)]
-        case ast.AnnAssign(target=ast.Name(id=name), annotation=kind, value=ast.expr() as value):
-            return ["=", [name], expected(kind), expected(value)]
+            return ["=", [name], expected(value)]
         case ast.FunctionDef(name=name, args=args, body=[*body, ast.Return(value=result)]):
             assert not (args.vararg or args.kwarg or args.kwonlyargs or args.posonlyargs)
             none = [None] * (len(args.args) - len(args.defaults))
             takes = [
-                [a.arg, expected(a.annotation), d and expected(d)]
+                [a.arg, d and expected(d)]
                 for a, d in zip(args.args, none + args.defaults, strict=True)
             ]
             lines = [expected(s) for s in body]
-            return ["def", name, takes, expected(node.returns), lines, expected(result)]
+            return ["def", name, takes, lines, expected(result)]
         case ast.Expr(value=(ast.Call() | ast.Constant(value=str())) as value):
             return ["say", expected(value)]
         case ast.Name(id=name):
@@ -203,7 +202,10 @@ def test_what_python_refuses_is_refused():
         ("x = a is None", "1:7", "=="),
         ("x = y = 1", "1:7", "one name"),
         ("x = 1; y = 2", "1:6", "line of its own"),
-        ("x: float", "1:1", "no value"),
+        ("x: float", "1:2", "do not write types"),
+        ("x: float = 1", "1:2", "do not write types"),
+        ("def f(x: float):\n    return x", "1:8", "do not write types"),
+        ("def f(x) -> float:\n    return x", "1:10", "do not write types"),
         ("a.b = 1", "1:1", "only a name"),
         ("a, a = f()", "1:4", "twice"),
         ("a + b", "1:1", "does nothing"),
@@ -218,19 +220,17 @@ def test_what_python_refuses_is_refused():
         ("x = 1 if y", "1:11", "else is missing"),
         ("  x = 1", "1:3", "indented"),
         ("x = 1\n  y = 2", "2:3", "indented"),
-        ("def f(x) -> float:\n    return x", "1:7", "x: Symbols[float]"),
-        ("def f(x: float):\n    return x", "1:16", "what f gives"),
-        ("def f(x: float) -> float:\n    y = x", "1:1", "needs a return"),
-        ("def f(x: float) -> float:\n    return x\n    y = x", "3:5", "nothing can follow"),
-        ("def f(x: float = 1, y: float) -> float:\n    return x", "1:21", "no default"),
-        ("def f(*x: float) -> float:\n    return x", "1:7", "fixed list"),
-        ("def f(x: float) -> float:\n\treturn x", "2:1", "spaces, not tabs"),
-        ("def f() -> float:\n    def g() -> float: return 1\n    return 1", "2:5", "inside"),
+        ("def f(x):\n    y = x", "1:1", "needs a return"),
+        ("def f(x):\n    return x\n    y = x", "3:5", "nothing can follow"),
+        ("def f(x = 1, y):\n    return x", "1:14", "no default"),
+        ("def f(*x):\n    return x", "1:7", "fixed list"),
+        ("def f(x):\n\treturn x", "2:1", "spaces, not tabs"),
+        ("def f():\n    def g(): return 1\n    return 1", "2:5", "inside"),
         ("f(x=1, 2)", "1:8", "go before"),
         ("f(x=1, x=2)", "1:8", "given twice"),
         ("f(*x)", "1:3", "instead of using *"),
         ("return 1", "1:1", "last line of a function"),
-        ("@f\ndef g() -> float:\n    return 1", "1:1", "decorators"),
+        ("@f\ndef g():\n    return 1", "1:1", "decorators"),
         ("naïve = 1", "1:1", "a to z"),
         ("x = " + "(" * 100 + "1" + ")" * 100, None, "too deeply"),
         ("x = 1" + " + 1" * 5000, None, "too long"),
