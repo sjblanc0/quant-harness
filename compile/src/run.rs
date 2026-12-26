@@ -2,8 +2,9 @@
 //!
 //! A symbol's bars are those in which every field of the pipe is there; a minute without a trade
 //! is simply not one of its bars. "Five bars back" counts those, as research code that drops empty
-//! rows does. A symbol sits out if the newest row of a regular pipe is not one of its bars, unless
-//! the pipe says `if_missing = "blank"`.
+//! rows does. A symbol sits out if the newest row of a regular pipe is not one of its bars. If the
+//! pipe says `if_missing = "blank"`, that row always counts, and what it lacks is missing: an older
+//! bar never takes its place.
 
 use std::collections::BTreeMap;
 
@@ -62,7 +63,11 @@ impl Model {
             let plan = &self.plan().pipes[name];
             check(feed, &pipe.fields, columns).map_err(|e| format!("pipe {name:?}: {e}"))?;
             let limit = plan.sessions.map_or(plan.bars, |_| usize::MAX);
-            series.insert(name.as_str(), Series::new(feed, columns, limit, pipe.gaps));
+            let data = Series::new(feed, columns, limit, |row| {
+                let newest = row + 1 == feed.rows && pipe.every != "irregular";
+                pipe.gaps == Gaps::Keep || (newest && pipe.if_missing == IfMissing::Blank)
+            });
+            series.insert(name.as_str(), data);
         }
         if let Some(name) = feeds.keys().find(|name| !self.recipe().pipes.contains_key(*name)) {
             return Err(format!("there is no pipe {name:?}").into());
@@ -70,7 +75,7 @@ impl Model {
         let recalled = memory.recall(self);
         let decisions = recalled.values().flatten().map(Vec::len).max().unwrap_or(1);
         let past = Feed { rows: decisions, fields: BTreeMap::new(), session: &[] };
-        series.insert(MEMORY, Series::new(&past, 1, usize::MAX, Gaps::Keep));
+        series.insert(MEMORY, Series::new(&past, 1, usize::MAX, |_| true));
         if let Some(name) = self.steps().iter().find_map(|step| step.without_sessions(&series)) {
             return Err(format!("pipe {name:?} needs a session for every row").into());
         }
@@ -131,10 +136,15 @@ fn check(feed: &Feed, fields: &[String], columns: usize) -> std::result::Result<
 }
 
 impl<'a> Series<'a> {
-    fn new(feed: &'a Feed<'a>, columns: usize, limit: usize, gaps: Gaps) -> Self {
+    /// `counts` says which rows are bars whatever they lack.
+    fn new(
+        feed: &'a Feed<'a>,
+        columns: usize,
+        limit: usize,
+        counts: impl Fn(usize) -> bool,
+    ) -> Self {
         let full = |row: usize, column: usize| {
-            gaps == Gaps::Keep
-                || feed.fields.values().all(|data| !data[row * columns + column].is_nan())
+            counts(row) || feed.fields.values().all(|data| !data[row * columns + column].is_nan())
         };
         let bars = (0..columns)
             .map(|c| (0..feed.rows).rev().filter(|r| full(*r, c)).take(limit).collect())
@@ -168,7 +178,10 @@ impl Step {
         let columns = if self.per == Per::Symbol { active.len() } else { 1 };
         // Only as many values as there are bars, however many the recipe would like.
         let have = |pipe: &String| series[pipe.as_str()].bars.iter().map(Vec::len).max();
-        let rows = self.pipe.as_ref().and_then(have).unwrap_or(1).clamp(1, self.rows);
+        let rows = match self.constant {
+            true => self.rows,
+            false => self.pipe.as_ref().and_then(have).unwrap_or(1).clamp(1, self.rows),
+        };
 
         // Every input as far back as it is needed, so that looking values up is quick.
         let back = match self.kind.takes {

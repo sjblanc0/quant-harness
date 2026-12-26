@@ -1,0 +1,31 @@
+"""Every function that compares symbols."""
+
+model(
+    name="across-symbols",
+    decide="daily at close+5m",
+    universe=["AAA", "BBB", "CCC", "DDD", "EEE", "FFF", "BRK.B", "SPY"],
+    through="2024-06-28",
+)
+
+p = pipe("x", "y", "sector", per="symbol", every="1D", gaps="keep", if_missing="blank")
+stocks = not group("SPY")
+
+plain = rank(p.x)
+inside = rank(p.x, among=stocks, by=p.sector)
+share = rank_share(p.x)
+order = place(p.x, among=stocks)
+standard = zscore(p.x, limit=1.5)
+bell = normal_rank(p.x, among=stocks)
+rest = residual(p.x, p.y, among=stocks, min_symbols=4)
+average = market_mean(p.x, by=p.sector)
+total = market_sum(p.x, among=stocks)
+spread = market_std(p.x)
+highest = market_max(p.x)
+lowest = market_min(p.x)
+there = market_count(p.x)
+quarter = market_quantile(p.x, 0.25)
+like = market_corr(p.x, p.y)
+index = market_sum(p.y, among=group("SPY"))
+own = sum(plain, inside, share, order, standard, bell, rest, average)
+whole = sum(total, spread, highest, lowest, there, quarter, like, index)
+output(weights=weights((own + whole) / 1000))

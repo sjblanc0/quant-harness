@@ -1,0 +1,20 @@
+"""Every simple portfolio."""
+
+model(
+    name="portfolios",
+    decide="every 5 sessions at close+5m",
+    universe=["AAA", "BBB", "CCC", "DDD", "EEE", "FFF", "BRK.B", "SPY"],
+    through="2024-06-28",
+)
+
+p = pipe("x", "sector", per="symbol", every="1D", gaps="keep", if_missing="blank")
+stocks = not group("SPY")
+score = first(p.x, 0)
+share = market_count(score) / 25
+
+ends = long_short(score, 0.25, min_symbols=4, among=stocks)
+sized = capped(abs(score), cap=0.3, total=3 * share, min_symbols=3, by=p.sector, group_cap=0.5)
+kept = keep_top(score, account.weight, share, 2 * share, min_enter=1, min_stay=2, among=stocks)
+even = weights(kept / market_sum(kept))
+mixed = weights(0.4 * ends + 0.3 * sized + 0.3 * even)
+output(weights=rebalance(mixed, account.weight, 0.05))

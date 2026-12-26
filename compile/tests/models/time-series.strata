@@ -1,0 +1,36 @@
+"""Every function that looks back over bars."""
+
+model(
+    name="time-series",
+    decide="daily at close+5m",
+    universe=["AAA", "BBB", "CCC", "DDD", "EEE", "FFF", "BRK.B", "SPY"],
+    through="2024-06-28",
+)
+
+p = pipe("close", "x", "y", per="symbol", every="1D", gaps="keep", if_missing="blank")
+etfs = group("SPY", "BRK.B")
+
+r1 = change(p.close, 1)
+before = lag(p.x, 3)
+added = rolling_sum(p.x, 5, min_bars=3)
+middle = rolling_mean(p.x, 5, min_bars=3)
+spread = rolling_std(p.x, 8, min_bars=4)
+median = rolling_median(p.x, 7, min_bars=4)
+highest = rolling_max(p.x, 6, min_bars=2)
+lowest = rolling_min(p.x, 6, min_bars=2)
+quarter = rolling_quantile(p.x, 9, share=0.25, min_bars=4)
+recent = rolling_rank(p.x, 9, min_bars=4)
+there = rolling_count(p.x, 9, min_bars=1)
+together = rolling_corr(p.x, p.y, 12, min_bars=6)
+slope = rolling_beta(p.x, p.y, 12, min_bars=6)
+rest = rolling_residual(p.x, p.y, 12, min_bars=6)
+fading = ewm_mean(r1, 15, decay=0.9)
+wild = ewm_std(r1, 15, decay=0.9)
+wilder = wilder_mean(abs(p.y), 4, history=20)
+fall = drawdown(r1, 10, min_bars=5)
+unusual = distance(p.x, p.y, window=14, min_bars=8, ridge=0.1)
+own = market_mean(r1, among=not etfs)
+hedge = exposures(own, r1, among=etfs, usual=0.4 * etfs, window=16, min_bars=8, ridge=0.002)
+levels = sum(r1, before, added, middle, spread, median, highest, lowest, quarter, recent)
+others = sum(there, together, slope, rest, fading, wild, wilder, fall, unusual, hedge)
+output(weights=weights((levels + others) / 1000))

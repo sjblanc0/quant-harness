@@ -1,1 +1,2 @@
 *.strata linguist-language=Python
+*.sco binary

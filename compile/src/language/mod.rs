@@ -4,6 +4,8 @@ mod functions;
 mod meaning;
 mod stubs;
 mod syntax;
+#[cfg(test)]
+mod tests;
 mod tokens;
 mod types;
 

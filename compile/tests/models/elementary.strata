@@ -1,0 +1,26 @@
+"""Every operator and elementary function."""
+
+model(
+    name="elementary",
+    decide="daily at close+5m",
+    universe=["AAA", "BBB", "CCC", "DDD", "EEE", "FFF", "BRK.B", "SPY"],
+    through="2024-06-28",
+)
+
+p = pipe("x", "y", per="symbol", every="1D", gaps="keep", if_missing="blank")
+
+arithmetic = -p.x + 2 * p.y - p.x / 3 + p.y % 0.7 + abs(p.x) ** 1.5
+fixed = p.x * (7 % 4 + 2**3 - 1 / 4)
+choice = p.x if p.x > p.y else p.y if not p.y < 0 else 0
+between = -0.5 < p.x <= 0.5 or p.y >= 1 and p.x != p.y or p.x == p.y
+powers = exp(p.x) + log(abs(p.x)) + log1p(abs(p.y)) + sqrt(abs(p.y))
+waves = sin(p.x) + cos(p.y) + tanh(p.x)
+rounded = floor(p.x) + ceil(p.y) + round(3 * p.x) + sign(p.y)
+limits = min(p.x, p.y, 1) + max(p.x, p.y, -1) + clip(p.x, -0.5, 0.5)
+normal = normal_cdf(p.x) + normal_inverse(normal_cdf(p.y))
+known = mean(p.x, p.y) + sum(p.x, p.y, 1) + count(p.x, p.y)
+gaps = first(p.x, p.y, 0) + missing(p.x)
+hidden = nan if p.x > 1 else p.x
+narrow = float32(p.x / 3)
+total = sum(arithmetic, fixed, choice, between, powers, waves, rounded, limits, normal, known)
+output(weights=weights((total + sum(gaps, hidden, narrow)) / 1000))

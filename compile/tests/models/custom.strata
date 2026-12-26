@@ -1,0 +1,15 @@
+"""Code of your own, on history and on the newest values."""
+
+model(
+    name="custom",
+    decide="daily at close+5m",
+    universe=["AAA", "BBB", "CCC", "DDD", "EEE", "FFF", "BRK.B", "SPY"],
+    through="2024-06-28",
+)
+
+from training import summed, twice
+p = pipe("x", "y", per="symbol", every="1D", gaps="keep", if_missing="blank")
+
+all_ = summed(p.x, p.y, history=4)
+newest = twice(p.x)
+output(weights=weights((all_ + newest) / 100))

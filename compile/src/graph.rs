@@ -52,6 +52,8 @@ pub struct Step {
     pub per: Per,
     /// The pipe whose bars it steps through, if it can be looked back over.
     pub pipe: Option<String>,
+    /// Made of groups and numbers only, so it is the same for every bar.
+    pub constant: bool,
     /// How many of its newest values are needed.
     pub rows: usize,
 }
@@ -721,12 +723,14 @@ fn flow(
             "formula" => settings.formula().can_be_missing(&|i| inputs[i].blank),
             _ => blank && kind.blanks == Blanks::Pass,
         };
+        // Such as `not hedges`.
+        let constant = kind.name == "formula" && inputs.iter().all(|f| f.constant);
         let same_bars = pipe.is_some() && main.same_bars;
         let steps = !kind.newest_only && (same_bars || !kind.needs_same_bars);
         let pipe = pipe.filter(|_| steps);
         flows.insert(
             name.to_string(),
-            Flow { per, weights, blank, pipe, same_bars, constant: false, matrix },
+            Flow { per, weights, blank, pipe, same_bars, constant, matrix },
         );
     }
     for (name, saved) in &recipe.memory {
@@ -839,6 +843,7 @@ fn plan<'a>(
             data: layer.data.as_ref().map_or(vec![], |d| d.list().to_vec()),
             per: flow.per,
             pipe: flow.pipe,
+            constant: flow.constant,
             rows: layer_bars[name],
         }
     });

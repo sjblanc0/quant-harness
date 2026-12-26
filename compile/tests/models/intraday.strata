@@ -1,0 +1,32 @@
+"""Sessions, quotes, and several pipes with bars of their own."""
+
+model(
+    name="intraday",
+    decide="every 30m from open+6m",
+    universe=["AAA", "BBB", "CCC", "DDD", "EEE", "FFF", "BRK.B", "SPY"],
+    through="2024-06-28",
+)
+
+bars = pipe("close", "volume", per="symbol", every="1m", if_missing="skip_symbol")
+quotes = pipe("bid", "ask", per="symbol", every="1m", if_missing="skip_symbol")
+daily = pipe("level", per="market", every="1D", if_missing="skip_decision")
+reports = pipe(
+    "revenue",
+    per="symbol",
+    every="irregular",
+    max_age="200D",
+    history="1500D",
+    if_missing="blank",
+)
+
+r3 = change(bars.close, 3, within="session")
+earlier = lag(bars.close, 2, within="session")
+calm = rolling_std(r3, 6, min_bars=2, within="session")
+traded = session_sum(bars.volume)
+place_ = session_bar(bars.close)
+usual = past_sessions_mean(bars.volume, 2)
+cost = spread_bps(quotes)
+growth = change(reports.revenue, 2)
+market = change(daily.level, 4)
+score = sum(r3, bars.close / earlier, calm, traded / usual, place_, cost, growth, market)
+output(weights=weights(score / 1000))

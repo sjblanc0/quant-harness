@@ -123,6 +123,9 @@ ratio of earnings to price, has no history.
 By default, a row counts as a bar of a symbol only if all of its fields have values. A lookback of five bars
 therefore skips missing days.
 
+The latest bar is never replaced by an older one. A symbol without it is excluded, or with
+`if_missing="blank"` keeps whichever fields have arrived and has missing values for the rest.
+
 With `gaps="keep"`, every row counts for every symbol, and values can be missing. This is required for rolling
 computations over cross-sectional results, such as the volatility of a market average.
 

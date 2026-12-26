@@ -7,7 +7,9 @@
 *.strata
 !/examples/scripts/*.strata
 !/compile/tests/data/*.strata
+!/compile/tests/models/*.strata
 *.sco
+!/compile/tests/models/*.sco
 *.bundle
 .strata/
 .env*

@@ -1,0 +1,19 @@
+"""Every kind of trained model at once, with results of 32 bits."""
+
+model(
+    name="combined",
+    decide="daily at close+5m",
+    universe=["AAA", "BBB", "CCC"],
+    through="2024-06-28",
+)
+
+from training import above_mean, plain, ranker, regime, twice
+p = pipe("x", "y", per="symbol", every="1D", if_missing="blank")
+m = pipe("x", "y", per="market", every="1D")
+
+line = plain(p.x, p.y, width=32)
+tree = ranker(r5=line, r30=p.x, wild=p.y, volume=2 * p.x, rank5=rank(p.x), spread=p.y / 2)
+net = above_mean(tree, symbols="together")
+code = twice(net)
+calm = regime(m.x, m.y, state=0, history=12, width=32)
+output(weights=long_short(first(calm * code, 0), 0.4))

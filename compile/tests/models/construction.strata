@@ -1,0 +1,48 @@
+"""Every function that builds a portfolio from risk."""
+
+model(
+    name="construction",
+    decide="daily at close+5m",
+    universe=["AAA", "BBB", "CCC", "DDD", "EEE", "FFF", "BRK.B", "SPY"],
+    through="2024-06-28",
+)
+
+p = pipe("r", "x", per="symbol", every="1D", gaps="keep", if_missing="blank")
+stocks = not group("SPY")
+score = first(p.x, 0)
+
+risk = covariance(p.r, 30, min_bars=20, shrink="ledoit_wolf")
+recent = covariance(p.r, 30, min_bars=20, decay=0.94, shrink=0.2)
+like = covariance(p.r, 30, min_bars=20, unit="correlation")
+common = factors(p.r, 30, count=2, min_bars=20, skip=1)
+given = loadings(abs(score), 100 * first(p.r, 0))
+clean = without_factors(score, common)
+pure = without_factors(score, given)
+families = clusters(like, 0.1)
+chains = clusters(like, 0.1, linkage="single")
+equal = risk_parity(risk)
+budgeted = risk_parity(recent, budget=1 + abs(score), among=stocks)
+halves = hierarchical(risk)
+least = optimize(0, 0.4, risk=risk)
+best = optimize(
+    0.01 * clean,
+    0.3,
+    short_score=0.01 * pure,
+    short_cap=0.2,
+    long=1.0,
+    short=0.5,
+    variance=0.02,
+    risk=recent,
+    risk_aversion=2,
+    factors=common,
+    factor_aversion=0.01,
+    held=account.weight,
+    cost=0.0005,
+    can_long=stocks,
+    can_short=stocks,
+)
+simple = optimize(0.01 * score, 0.3, factors=given, factor_aversion=0.02, variance=0.05)
+size = portfolio_risk(best, risk)
+grouped = capped(first(halves, 0), cap=0.3, by=families, group_cap=0.6)
+shares = sum(equal, budgeted, halves, least, simple, grouped) + chains / 100
+output(weights=weights((best + shares / 10) * min(1, 0.02 / size)))

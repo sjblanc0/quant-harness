@@ -618,3 +618,239 @@ impl Problem {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn near(found: &[f64], wanted: &[f64], within: f64) {
+        let close = found.iter().zip(wanted).all(|(a, b)| (a - b).abs() <= within);
+        assert!(found.len() == wanted.len() && close, "{found:?}, not {wanted:?}");
+    }
+
+    const ROWS: [[f64; 2]; 3] = [[1.0, 2.0], [2.0, 6.0], [3.0, 4.0]];
+
+    fn rows<const N: usize>(rows: &[[f64; N]]) -> Vec<Vec<f64>> {
+        rows.iter().map(|r| r.to_vec()).collect()
+    }
+
+    #[test]
+    fn covariance_shrinks_correlations_and_not_variances() {
+        let of = |share| covariance(&rows(&ROWS), &[1.0; 3], Shrink::Diagonal(share));
+        near(&of(0.0), &[2.0 / 3.0, 2.0 / 3.0, 2.0 / 3.0, 8.0 / 3.0], 1e-15);
+        near(&of(0.5), &[2.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0, 8.0 / 3.0], 1e-15);
+        near(&of(1.0), &[2.0 / 3.0, 0.0, 0.0, 8.0 / 3.0], 1e-15);
+    }
+
+    #[test]
+    fn weights_of_rows_are_relative() {
+        let of = |w: [f64; 3]| covariance(&rows(&ROWS), &w, Shrink::Diagonal(0.0));
+        near(&of([1.0, 2.0, 3.0]), &of([10.0, 20.0, 30.0]), 1e-14);
+        // A row without weight might as well not be there.
+        let two = covariance(&rows(&ROWS[1..]), &[1.0; 2], Shrink::Diagonal(0.0));
+        near(&of([0.0, 1.0, 1.0]), &two, 1e-15);
+    }
+
+    #[test]
+    fn a_missing_return_counts_as_the_mean() {
+        let found = covariance(&rows(&[[1.0], [f64::NAN], [3.0]]), &[1.0; 3], Shrink::LedoitWolf);
+        near(&found, &[2.0 / 3.0], 1e-15);
+    }
+
+    #[test]
+    fn ledoit_wolf_goes_towards_equal_variances() {
+        let given = rows(&[[1.0, 2.0], [2.0, 6.0], [3.0, 4.0], [0.0, 9.0], [4.0, -1.0]]);
+        let plain = covariance(&given, &[1.0; 5], Shrink::Diagonal(0.0));
+        let found = covariance(&given, &[1.0; 5], Shrink::LedoitWolf);
+        let share = 1.0 - found[1] / plain[1];
+        assert!((0.0..=1.0).contains(&share) && share > 0.0, "{share}");
+        let mean = (plain[0] + plain[3]) / 2.0;
+        near(&[found[0], found[3]], &[0, 3].map(|i| plain[i] + share * (mean - plain[i])), 1e-12);
+        assert_eq!(found[1], found[2]);
+    }
+
+    #[test]
+    fn variance_of_a_portfolio() {
+        let risk = [4.0, 1.0, 1.0, 9.0];
+        near(&[variance(&risk, &[0.5, 0.5]), variance(&risk, &[1.0, -1.0])], &[3.75, 11.0], 1e-15);
+        assert_eq!(variance(&[], &[]), 0.0);
+    }
+
+    #[test]
+    fn eigenvalues_come_largest_first_with_their_vectors() {
+        let matrix = vec![4.0, 1.0, 0.5, 1.0, 3.0, -1.0, 0.5, -1.0, 2.0];
+        let found = eigen(matrix.clone(), 3);
+        assert!(found.is_sorted_by(|a, b| a.0 >= b.0));
+        near(&[found.iter().map(|(size, _)| size).sum()], &[9.0], 1e-12); // the trace
+        for (size, v) in &found {
+            let times: Vec<f64> =
+                (0..3).map(|i| (0..3).map(|j| matrix[i * 3 + j] * v[j]).sum()).collect();
+            near(&times, &v.iter().map(|x| x * size).collect::<Vec<_>>(), 1e-12);
+            near(&[v.iter().map(|x| x * x).sum()], &[1.0], 1e-12);
+        }
+    }
+
+    #[test]
+    fn one_common_factor_is_found_from_few_and_from_many_rows() {
+        let day = |x: f64| [x, 5.0 * x, -x]; // the size of the moves does not matter
+        let few = rows(&[1.0, -2.0].map(day));
+        let many = rows(&[1.0, -2.0, 0.5, 3.0, -1.0].map(day));
+        for given in [few, many] {
+            near(&factors(&given, 0, 1).concat(), &[1.0, 1.0, -1.0], 1e-7);
+            near(&factors(&given, 1, 2).concat(), &[0.0; 6], 1e-7); // there is no second one
+        }
+    }
+
+    #[test]
+    fn what_never_moves_has_no_loading() {
+        let given = rows(&[[1.0, 7.0], [2.0, 7.0], [0.0, 7.0]]);
+        near(&factors(&given, 0, 1).concat(), &[2f64.sqrt(), 0.0], 1e-12);
+    }
+
+    #[test]
+    fn what_is_left_has_nothing_of_the_factors() {
+        let loadings = rows(&[[1.0, 0.0], [1.0, 1.0], [-1.0, 2.0], [0.5, -1.0]]);
+        let explained: Vec<f64> = loadings.iter().map(|r| 3.0 * r[0] - 2.0 * r[1]).collect();
+        near(&without_factors(&explained, &loadings), &[0.0; 4], 1e-10);
+        let left = without_factors(&[1.0, -2.0, 0.3, 4.0], &loadings);
+        let along = |k: usize| left.iter().zip(&loadings).map(|(v, row)| v * row[k]).sum::<f64>();
+        near(&[along(0), along(1)], &[0.0; 2], 1e-10);
+        // A factor that is not there takes nothing away.
+        near(&without_factors(&[1.0, 2.0], &rows(&[[0.0], [0.0]])), &[1.0, 2.0], 0.0);
+    }
+
+    /// Correlations of the first with the second, the second with the third, the first with the
+    /// third.
+    fn three(a: f64, b: f64, c: f64) -> Vec<f64> {
+        vec![1.0, a, c, a, 1.0, b, c, b, 1.0]
+    }
+
+    #[test]
+    fn clusters_join_what_moves_together() {
+        let risk = three(0.9, 0.0, 0.0);
+        assert_eq!(clusters(&risk, 3, 0.5, true), [0, 0, 1]);
+        assert_eq!(clusters(&risk, 3, 0.95, true), [0, 1, 2]);
+        assert_eq!(clusters(&risk, 3, -1.0, true), [0, 0, 0]);
+        // Numbers follow the order of the symbols, not of the joins.
+        assert_eq!(clusters(&three(0.0, 0.9, 0.0), 3, 0.5, true), [0, 1, 1]);
+        assert_eq!(clusters(&[1.0], 1, 0.5, true), [0]);
+        assert!(clusters(&[], 0, 0.5, true).is_empty());
+    }
+
+    #[test]
+    fn a_chain_is_one_cluster_only_for_the_nearest() {
+        let chain = three(0.8, 0.8, 0.3);
+        assert_eq!(clusters(&chain, 3, 0.7, true), [0, 0, 0]);
+        assert_eq!(clusters(&chain, 3, 0.7, false), [0, 0, 1]);
+    }
+
+    #[test]
+    fn hierarchical_gives_less_to_what_moves_more() {
+        near(&hierarchical(&[1.0, 0.0, 0.0, 4.0], 2), &[0.8, 0.2], 1e-15);
+        assert_eq!(hierarchical(&[3.0], 1), [1.0]);
+        // Two that are one, and another: the pair shares what one of them would get.
+        near(&hierarchical(&three(1.0, 0.0, 0.0), 3), &[0.25, 0.25, 0.5], 1e-12);
+    }
+
+    #[test]
+    fn risk_parity_divides_risk_by_the_budget() {
+        near(&risk_parity(&[1.0, 0.0, 0.0, 4.0], &[1.0, 1.0]), &[2.0 / 3.0, 1.0 / 3.0], 1e-12);
+        let risk = [4.0, 1.0, -0.5, 1.0, 2.0, 0.3, -0.5, 0.3, 1.0];
+        let budget = [2.0, 1.0, 5.0]; // relative to their sum
+        let w = risk_parity(&risk, &budget);
+        near(&[w.iter().sum()], &[1.0], 1e-12);
+        let whole = variance(&risk, &w);
+        for i in 0..3 {
+            let slope: f64 = (0..3).map(|j| risk[i * 3 + j] * w[j]).sum();
+            near(&[w[i] * slope / whole], &[budget[i] / 8.0], 1e-9);
+        }
+    }
+
+    fn capped(w: [f64; 3], cap: f64, most: f64) -> [f64; 3] {
+        let mut w = w;
+        cap_groups(&mut w, &[0, 0, 1], cap, most);
+        w
+    }
+
+    #[test]
+    fn groups_above_their_limit_give_to_the_others() {
+        near(&capped([0.4, 0.4, 0.2], 1.0, 0.6), &[0.3, 0.3, 0.4], 1e-12);
+        near(&capped([0.2, 0.2, 0.6], 1.0, 0.6), &[0.2, 0.2, 0.6], 0.0);
+        // The other one has room for a part only: the rest stays in cash.
+        near(&capped([0.4, 0.4, 0.2], 0.25, 0.6), &[0.3, 0.3, 0.25], 1e-12);
+        // Two groups cannot hold everything at 0.3 each.
+        near(&capped([0.4, 0.4, 0.2], 1.0, 0.3), &[0.25, 0.25, 0.5], 1e-12);
+    }
+
+    /// One unit long and none short, and nothing but the variance of each symbol against it.
+    fn problem<const N: usize>(score: [f64; N]) -> Problem {
+        Problem {
+            score: score.to_vec(),
+            short_score: score.to_vec(),
+            variance: vec![1.0; N],
+            cost: vec![0.0; N],
+            held: vec![0.0; N],
+            risk: None,
+            factors: None,
+            cap: vec![1.0; N],
+            short_cap: vec![1.0; N],
+            long: 1.0,
+            short: 0.0,
+        }
+    }
+
+    #[test]
+    fn a_better_score_gets_more() {
+        near(&problem([0.5, 0.0]).solve(), &[0.75, 0.25], 1e-12);
+        near(&problem([5.0, 0.0]).solve(), &[1.0, 0.0], 1e-12);
+        near(&problem([0.0; 0]).solve(), &[], 0.0);
+    }
+
+    #[test]
+    fn caps_leave_the_rest_in_cash() {
+        let small = Problem { cap: vec![0.3; 2], ..problem([0.5, 0.0]) };
+        near(&small.solve(), &[0.3, 0.3], 1e-12);
+        let one = Problem { cap: vec![0.6, 1.0], ..problem([0.5, 0.0]) };
+        near(&one.solve(), &[0.6, 0.4], 1e-12);
+    }
+
+    #[test]
+    fn a_small_gain_is_not_worth_its_cost() {
+        let trade = |cost: f64| {
+            Problem { cost: vec![cost; 2], held: vec![0.5; 2], ..problem([0.1, 0.0]) }.solve()
+        };
+        assert_eq!(trade(0.11), [0.5, 0.5]);
+        near(&trade(0.0), &[0.55, 0.45], 1e-12);
+        near(&trade(0.02), &[0.53, 0.47], 1e-12);
+    }
+
+    #[test]
+    fn long_and_short_reach_their_totals() {
+        let both = Problem { short: 0.5, ..problem([1.0, 0.0, -1.0]) }.solve();
+        near(&both, &[1.0, 0.0, -0.5], 1e-9);
+    }
+
+    #[test]
+    fn least_risk_is_the_same_from_a_matrix_and_from_factors() {
+        let risk = Some(vec![1.0, 0.0, 0.0, 4.0]);
+        let factors = Some(vec![vec![1.0, 0.0], vec![0.0, 2.0]]);
+        let of = |risk: &Option<Vec<f64>>, factors: &Option<Vec<Vec<f64>>>| {
+            let (risk, factors) = (risk.clone(), factors.clone());
+            Problem { variance: vec![0.0; 2], risk, factors, ..problem([0.0; 2]) }.solve()
+        };
+        near(&of(&risk, &None), &[0.8, 0.2], 1e-8);
+        near(&of(&None, &factors), &[0.8, 0.2], 1e-8);
+        near(&of(&risk, &factors), &[0.8, 0.2], 1e-8);
+    }
+
+    #[test]
+    fn a_hedge_reduces_risk() {
+        // The first two move together, so shorting the one with the lower score hedges.
+        let risk = Some(three(0.9, 0.0, 0.0).iter().map(|v| 4.0 * v).collect());
+        let hedged =
+            Problem { risk, short: 1.0, variance: vec![0.0; 3], ..problem([1.0, 0.0, 0.0]) };
+        let w = hedged.solve();
+        near(&[w.iter().sum()], &[0.0], 1e-8);
+        assert!(w[0] > 0.0 && w[1] < 0.0 && w[1] < w[2], "{w:?}");
+    }
+}

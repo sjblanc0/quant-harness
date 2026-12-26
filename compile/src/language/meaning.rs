@@ -2006,6 +2006,17 @@ impl<'a> Meaning<'a> {
                 }
             }
         }
+        // Those that the script uses without giving them a name: rank(x, among=group("SPY")).
+        for group in &grouped {
+            if self.groups[*group].0.is_empty() {
+                self.groups[*group].0 = self.unique("group");
+            }
+        }
+        for pipe in 0..self.pipes.len() {
+            if self.pipes[pipe].name.is_empty() {
+                self.pipes[pipe].name = self.unique("pipe");
+            }
+        }
         // Memory of its own layer may have used groups and pipes, which the loop has seen too.
         let name = |source: &Source| match source {
             Source::Layer(layer) => self.layers[*layer].name.clone(),
